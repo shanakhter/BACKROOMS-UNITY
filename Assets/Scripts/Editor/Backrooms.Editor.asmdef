@@ -3,7 +3,11 @@
   "rootNamespace": "Backrooms.Editor",
   "references": [
     "Backrooms.Core",
-    "Backrooms.Runtime"
+    "Backrooms.Runtime",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Whinarn.UnityMeshSimplifier.Runtime",
+    "SteamAudioUnity"
   ],
   "includePlatforms": [
     "Editor"

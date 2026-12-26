@@ -2,7 +2,10 @@
   "name": "Backrooms.Runtime",
   "rootNamespace": "Backrooms.Runtime",
   "references": [
-    "Backrooms.Core"
+    "Backrooms.Core",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "SteamAudioUnity"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

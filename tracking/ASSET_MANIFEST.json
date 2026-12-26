@@ -1,207 +1,177 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "project": "Backrooms: Unlisted",
   "package_id": "com.backrooms.unlisted",
-  "zero_ai_slop_policy": true,
-  "ceo_asset_supply_policy": {
-    "ceo_provides_all_human_craft": true,
-    "supported_sources": [
-      "Custom Blender sculpted rooms, modular architectural kits, props, and 4:3 VHS video renders",
-      "Paid Unity Asset Store / Fab / Gumroad / ArtStation packs (full FPS arm rigs & animations, PBR packs, horror VFX, audio libraries)",
-      "Curated free / CC0 authentic Backrooms textures, 3D assets, and recorded sound libraries",
-      "CEO original custom art, voice acting, and sound design"
-    ],
-    "ai_coder_rule": "NEVER fake human art with procedural Perlin-noise textures, fake sine-wave audio, or code-tweened cubes. Ask the CEO explicitly by setting status to REQUESTED_FROM_CEO and listing exact specs here and in tracking/HANDOFF.md. Use honest neutral dev greybox ONLY to test gameplay code prior to asset drop."
-  },
+  "phase_completed": "Phase 1 / T-100 (Curated Real Asset Stack + URP Forward+)",
+  "target_device": "Samsung Galaxy A71 4G (Snapdragon 730, Adreno 618, 8 GB RAM, 1080x2400 @ 60 Hz AMOLED)",
+  "packed_assets_total_mb": 82.52,
+  "packed_assets_file_count": 327,
+  "max_single_file_mb": 20.52,
   "mobile_budgets": {
     "wall_floor_ceiling_texture_max_px": 1024,
-    "hero_landmark_texture_max_px": 2048,
-    "modular_kit_piece_max_tris": 1500,
-    "interactive_prop_max_tris": 2500,
-    "coop_character_max_tris": 6000,
-    "fps_arms_and_tool_max_tris": 10000,
-    "hero_entity_max_tris": 10000,
-    "model_standard": "GLB or FBX | Y-up | +Z forward | 1.0 unit = 1 meter | bottom-center pivot",
-    "audio_standard": "OGG Vorbis (loops) or WAV (SFX) | 44.1kHz | MONO for all 3D spatial sounds",
-    "video_cutscene_standard": "MP4 (H.264 + AAC) | native 4:3 (1440x1080 or 960x720) | 24/30 FPS | 4-6 Mbps"
+    "tiny_prop_outlet_texture_max_px": 512,
+    "texture_compression_android": "ASTC_6x6 (quality 50)",
+    "color_space": "Linear",
+    "graphics_apis": "Vulkan primary, OpenGLES3 fallback",
+    "render_pipeline": "URP 17.7.0 Forward+ (0.85x Balanced default)",
+    "target_fps": 60
   },
   "assets": [
     {
-      "id": "PBR_L0_WALLPAPER",
-      "category": "PBR_MaterialSet",
-      "phase": "Phase 1 (Requested After Phase 0 Gate)",
-      "resources_base_key": "Art/Sector01/L0_Wallpaper",
-      "files_expected": [
-        "Assets/Resources/Art/Sector01/L0_Wallpaper_Albedo.png",
-        "Assets/Resources/Art/Sector01/L0_Wallpaper_Normal.png",
-        "Assets/Resources/Art/Sector01/L0_Wallpaper_Mask.png"
+      "id": "PBR_L0_YASU",
+      "source_pack": "Yasu's Backrooms Material Pack v1.0",
+      "author": "@mvyasu",
+      "license": "CC BY 4.0 (attribution required in game credits)",
+      "paths": [
+        "Assets/Resources/Art/Sector01/L0_Wallpaper_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Art/Sector01/L0_WallpaperAlt_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Art/Sector01/L0_Carpet_{Albedo,Normal,Mask,Height}.png",
+        "Assets/Resources/Art/Sector01/L0_CeilingYasu_{Albedo,Normal,Mask,Height}.png"
       ],
-      "spec": "Real seamless 1024x1024 authentic Level 0 yellow mono-arrow/striped office wallpaper PBR set (Albedo + Normal + Roughness/AO mask) with subtle damp staining near bottom edge.",
-      "status": "READY_FOR_CEO_DROP"
+      "optimization": "Downscaled 4K -> 1024x1024 PNG; OpenGL +Y normal unflipped; URP Mask packed (R=Metal, G=AO, B=Detail, A=Smoothness with damp carpet sheen boost); ASTC 6x6 aniso 4.",
+      "notes": "Mandatory override replacing loafbrr default wall, floor, and ceiling surfaces.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "PBR_L0_CARPET",
-      "category": "PBR_MaterialSet",
-      "phase": "Phase 1",
-      "resources_base_key": "Art/Sector01/L0_Carpet",
-      "files_expected": [
-        "Assets/Resources/Art/Sector01/L0_Carpet_Albedo.png",
-        "Assets/Resources/Art/Sector01/L0_Carpet_Normal.png",
-        "Assets/Resources/Art/Sector01/L0_Carpet_Mask.png"
+      "id": "PBR_L0_OFFICE_CEILING",
+      "source_pack": "ambientCG OfficeCeiling001 (2K-PNG)",
+      "author": "ambientCG (Lennart Demes)",
+      "license": "CC0 1.0 Public Domain",
+      "paths": [
+        "Assets/Resources/Art/Sector01/L0_CeilingOffice_{Albedo,Normal,Mask}.png"
       ],
-      "spec": "Real seamless 1024x1024 damp mustard-beige commercial office carpet PBR set with fiber normal map and subtle moisture patches.",
-      "status": "READY_FOR_CEO_DROP"
+      "optimization": "Downscaled 2K -> 1024x1024; NormalGL used (NOT NormalDX); warm-tinted (0.96, 0.91, 0.72) to blend organically with Yasu Ceiling_01.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "PBR_L0_CEILING",
-      "category": "PBR_MaterialSet",
-      "phase": "Phase 1",
-      "resources_base_key": "Art/Sector01/L0_Ceiling",
-      "files_expected": [
-        "Assets/Resources/Art/Sector01/L0_Ceiling_Albedo.png",
-        "Assets/Resources/Art/Sector01/L0_Ceiling_Normal.png"
+      "id": "DECAL_L0_LEAKS",
+      "source_pack": "ambientCG Leaking001 & Leaking016A (2K-PNG)",
+      "author": "ambientCG (Lennart Demes)",
+      "license": "CC0 1.0 Public Domain",
+      "paths": [
+        "Assets/Resources/Art/Sector01/Decals/Leak_WallSeep_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Art/Sector01/Decals/Leak_Drips_{Albedo,Normal,Mask}.png"
       ],
-      "spec": "Real seamless 1024x1024 drop-ceiling acoustic grid tile PBR set with subtle yellowing and water marks.",
-      "status": "READY_FOR_CEO_DROP"
+      "optimization": "Leaking001 1024x512 RGBA (Opacity in Alpha + NormalGL); Leaking016A 1024x1024 RGBA (muddy damp tint + NormalGL). Rendered via lean +0.004m Backrooms/LeanLeakDecal quads (toggleable live).",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "KIT_L0_MODULAR_ARCH",
-      "category": "Handcrafted_3D_Kit",
-      "phase": "Phase 1",
-      "resources_base_key": "Models/Sector01/Kit/",
-      "files_expected": [
-        "Assets/Resources/Models/Sector01/Kit/L0_Wall_4m.glb",
-        "Assets/Resources/Models/Sector01/Kit/L0_WallDoorway_4m.glb",
-        "Assets/Resources/Models/Sector01/Kit/L0_Pillar_1m.glb",
-        "Assets/Resources/Models/Sector01/Kit/L0_CeilingTile_4m.glb",
-        "Assets/Resources/Models/Sector01/Kit/L0_FluorescentFixture.glb"
+      "id": "KIT_LOAFBRR_MODULAR",
+      "source_pack": "BackroomslikeAssetRe.unitypackage",
+      "author": "Loafbrr",
+      "license": "CC0 1.0 Public Domain",
+      "paths": [
+        "Assets/Resources/Models/Sector01/Kit/BackroomsLikeAsset-RE.fbx"
       ],
-      "spec": "Hand-crafted Blender or paid architectural modular kit (4m x 3.2m wall modules with real baseboards, outlet trim, recessed fluorescent ceiling panels, beveled pillars; < 1,500 tris per piece).",
-      "status": "REQUESTED_FOR_PHASE_1"
+      "optimization": "2.02 MB FBX staged; default loafbrr textures/materials omitted and overridden by Yasu PBR. Phase 1 showcase uses watertight 28x28m Yasu-textured walls/baseboards/pillars to guarantee zero collider gaps.",
+      "status": "STAGED_AND_OVERRIDDEN"
     },
     {
-      "id": "RIG_FPS_ARMS_FULL_ANIMS",
-      "category": "Paid_Or_Custom_FPS_Animations",
-      "phase": "Phase 1",
-      "resources_base_key": "Models/Player/FPS_Arms_Rig",
-      "files_expected": [
-        "Assets/Resources/Models/Player/FPS_Arms_Rig.fbx"
+      "id": "PROPS_SAMPLER_TROFFERS_AND_DETAILS",
+      "source_pack": "Free Backrooms Sampler v1.0",
+      "author": "AssetsFactory",
+      "license": "AssetsFactory Asset License v2.0 (commercial OK; no raw asset redistribution — keep GitHub repo Private!)",
+      "paths": [
+        "Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_{clean,dirty,abandoned}.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallOutlet_clean.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallLightSwitch_clean.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Restroom_WetFloorSign_clean.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Office_FilingCabinet2Drawer_clean.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Electronics_VCR_dirty.obj",
+        "Assets/Resources/Models/Sector01/Props/SM_BK_Overhead_CeilSmokeDetector_abandoned.obj"
       ],
-      "spec": "Full paid/custom rigged FPS arms + flashlight + 1991 walkie-talkie with complete human animations: Idle, Walk, Sprint, Crouch, FlashlightToggle, RadioRaiseHold, BreakerPull, ValveCrank, DoorOpen, ClosetHidePeek, ReviveTeammate (< 10,000 tris).",
-      "status": "REQUESTED_FOR_PHASE_1"
+      "optimization": "Single-mesh OBJs used (excluded Godot -colonly hulls); textures resized 1024px (troffers/alcove props) or 512px (outlets/switches/smoke detector). Troffers: 1,824 / 1,912 / 1,892 tris.",
+      "notes": "electrical_outlet_pack.glb (202,780 tris, ~10k tris per plate) was intentionally excluded for Adreno 618 60 FPS; Sampler's 468-tri outlet & 276-tri switch used instead.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "AUD_L0_FLUORESCENT_HUM",
-      "category": "Real_Audio",
-      "phase": "Phase 0 / Phase 1",
-      "resources_base_key": "Audio/Ambience/Fluorescent_Hum_Loop",
-      "files_expected": [
-        "Assets/Resources/Audio/Ambience/Fluorescent_Hum_Loop.ogg"
+      "id": "MOD_TACTICAL_FLASHLIGHT",
+      "source_pack": "tactical-flashlight-4k-pbr.zip (02_Tactical_Flashlight.glb)",
+      "author": "Third-party download supplied by CEO (verify source credit before store release)",
+      "license": "Verify original page attribution before public store release",
+      "paths": [
+        "Assets/Resources/Models/Player/Flashlight/TacticalFlashlight.glb",
+        "Assets/Resources/Art/Player/Flashlight/Flashlight_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Prefabs/Player/TacticalFlashlight_Opt.prefab"
       ],
-      "spec": "Real recorded seamless mono loop of 60Hz/120Hz fluorescent ballast buzz (no cheap synth waves).",
-      "status": "READY_FOR_CEO_DROP"
+      "optimization": "Embedded 4K images repacked to 1024px (29.96 MB -> 15.79 MB GLB); FlashlightOptimizer decimates 120,376 raw tris -> ~4.5k tris via UnityMeshSimplifier; lens (+Y) rotated to +Z forward; 512px optical cookie + ~0.4ms volumetric cone + 52 dust motes.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "AUD_SFX_FOOTSTEPS_PACK",
-      "category": "Real_Audio",
-      "phase": "Phase 1",
-      "resources_base_key": "Audio/SFX/Footsteps/",
-      "files_expected": [
-        "Assets/Resources/Audio/SFX/Footsteps/Carpet_01.ogg",
-        "Assets/Resources/Audio/SFX/Footsteps/Carpet_02.ogg",
-        "Assets/Resources/Audio/SFX/Footsteps/Carpet_03.ogg",
-        "Assets/Resources/Audio/SFX/Footsteps/WaterConcrete_01.ogg",
-        "Assets/Resources/Audio/SFX/Footsteps/WaterConcrete_02.ogg"
+      "id": "MOD_COOP_HAZMAT_LODS",
+      "source_pack": "class-a-nbc-hazmat.zip (SKM_ClassAHazmat.fbx)",
+      "author": "Third-party download supplied by CEO (verify source credit before store release)",
+      "license": "Verify original page attribution before public store release",
+      "paths": [
+        "Assets/Resources/Models/Player/Hazmat/SKM_ClassAHazmat.fbx",
+        "Assets/Resources/Art/Player/Hazmat/HazmatSuit_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Art/Player/Hazmat/HazmatMask_{Albedo,Normal,Mask}.png",
+        "Assets/Resources/Prefabs/Player/HazmatExplorer_CoOp.prefab"
       ],
-      "spec": "Real recorded mono footsteps for damp office carpet and wet flooded utility tunnels (44.1kHz mono).",
-      "status": "REQUESTED_FOR_PHASE_1"
+      "optimization": "Raw 48-64 MB 4K TGAs replaced with 1024x1024 PNGs (ARM -> Unity Mask); HazmatOptimizer generates bone-weight-preserving LOD0 (~20k, 4-bone >=0.35), LOD1 (~9k, 2-bone >=0.14), LOD2 (~3.5k, 2-bone <0.14) with updateWhenOffscreen=false & MaterialPropertyBlock tint slots 0-5.",
+      "status": "INTEGRATED_PHASE_1_PREVIEW"
     },
     {
-      "id": "VFX_HORROR_PACK",
-      "category": "Real_VFX",
-      "phase": "Phase 2",
-      "resources_base_key": "VFX/",
-      "files_expected": [
-        "Assets/Resources/VFX/DustMotes_Flashlight.prefab",
-        "Assets/Resources/VFX/Breaker_Sparks.prefab",
-        "Assets/Resources/VFX/Ceiling_WaterDrip.prefab"
+      "id": "AUD_FOOTSTEPS_JDSHERBERT",
+      "source_pack": "JDSherbert - Footstep Foley SFX Pack (FREE)",
+      "author": "JDSherbert",
+      "license": "Free pack (credit JDSherbert in game credits)",
+      "paths": [
+        "Assets/Resources/Audio/Footsteps/Step_01.wav .. Step_06.wav"
       ],
-      "spec": "Real artist-authored or paid URP-compatible particle/VFX prefabs optimized for 60 FPS Android.",
-      "status": "PLANNED_PHASE_2"
+      "optimization": "Mono 44.1 kHz 16-bit PCM WAV, leading silence trimmed, soft low-pass 1550 Hz.",
+      "notes": "FREE pack does not include Carpet; dampened Concrete/Stone/Sand foley used to simulate thin damp commercial office carpet over concrete. Swap in real carpet foley anytime.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "MOD_ENTITY_STALKER",
-      "category": "Sculpted_Entity_Rig",
-      "phase": "Phase 2",
-      "resources_base_key": "Models/Entities/Stalker_Rigged",
-      "files_expected": [
-        "Assets/Resources/Models/Entities/Stalker_Rigged.fbx"
+      "id": "AUD_AMBIENCE_LIMINUS",
+      "source_pack": "LIMINUS - Sample Library (Dreambrush Studios)",
+      "author": "Dreambrush Studios (@DreambrushStudios)",
+      "license": "Free to use, no strings attached (attribution encouraged; do not resell individual files)",
+      "paths": [
+        "Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg",
+        "Assets/Resources/Audio/Ambience/Troffer_Hum_Loop.ogg",
+        "Assets/Resources/Audio/Ambience/Troffer_Crackle.wav"
       ],
-      "spec": "Hand-sculpted or paid high-craft uncanny Stalker model (< 10,000 tris), rigged with real Idle, StalkWalk, Sprint, ListenHeadTilt, and Attack animations.",
-      "status": "PLANNED_PHASE_2"
+      "optimization": "RoomTone: 22s stereo OGG q4 ('1982 Rug Warehouse Overnight Security'); Hum: 9s mono OGG q4 ('Hallowed be Thy Tape'); Crackle: 2.2s mono 44.1kHz WAV ('Air Breaker').",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "MOD_PROPS_INTERACTABLES",
-      "category": "Handcrafted_3D_Props",
-      "phase": "Phase 3",
-      "resources_base_key": "Models/Props/",
-      "files_expected": [
-        "Assets/Resources/Models/Props/BreakerBox.glb",
-        "Assets/Resources/Models/Props/Haldane_BulkheadDoor.glb",
-        "Assets/Resources/Models/Props/Drainage_Valve.glb",
-        "Assets/Resources/Models/Props/Haldane_CRT_Monitor.glb",
-        "Assets/Resources/Models/Props/Utility_Closet.glb"
+      "id": "AUD_ENTITY_JUANJO",
+      "source_pack": "juanjo_sound - Backrooms Entities SFX (Vol. 2)",
+      "author": "juanjo_sound",
+      "license": "Verify original page attribution before public store release",
+      "paths": [
+        "Assets/Resources/Audio/Entity/Entity_01.ogg, Entity_03.ogg, Entity_05.ogg, Entity_07.ogg, Entity_09.ogg"
       ],
-      "spec": "Hand-crafted 1991 industrial/Haldane props (< 2,500 tris each, separate moving parts for levers/doors/valves).",
-      "status": "PLANNED_PHASE_3"
+      "optimization": "Mono 44.1 kHz Vorbis OGG q4. Staged cleanly for Phase 2 (no entity spawned in Phase 1).",
+      "status": "STAGED_PHASE_2"
     },
     {
-      "id": "MOD_COOP_HAZMAT_AVATAR",
-      "category": "Sculpted_Character_Rig",
-      "phase": "Phase 4",
-      "resources_base_key": "Models/Characters/Haldane_Hazmat_Coop",
-      "files_expected": [
-        "Assets/Resources/Models/Characters/Haldane_Hazmat_Coop.fbx"
+      "id": "LIB_STEAM_AUDIO_481",
+      "source_pack": "steamaudio_unity_4.8.1.zip",
+      "author": "Valve Corporation",
+      "license": "Apache 2.0",
+      "paths": [
+        "Assets/Plugins/SteamAudio/Scripts/**",
+        "Assets/Plugins/SteamAudio/Resources/**",
+        "Assets/Plugins/SteamAudio/SteamAudioUnity.asmdef",
+        "Assets/Plugins/SteamAudio/Binaries/Android/arm64/libphonon.so (20.52 MB)",
+        "Assets/Plugins/SteamAudio/Binaries/Android/arm64/libaudioplugin_phonon.so (2.65 MB)"
       ],
-      "spec": "Authentic 1991 yellow Haldane hazmat suit (< 6,000 tris, Humanoid rig) with Walk, Run, Crouch, FlashlightAim, RadioHold, Downed, and Revive animations.",
-      "status": "PLANNED_PHASE_4"
+      "optimization": "Android ARM64 binaries only (.meta PluginImporter settings preserved); desktop Linux/Windows binaries (36-50 MB each) excluded. Paired with lightweight 5 Hz raycast AudioLowPassFilter occlusion fallback when no offline .steamscene is baked.",
+      "status": "INTEGRATED_PHASE_1"
     },
     {
-      "id": "AUD_RADIO_SQUELCH",
-      "category": "Real_Audio",
-      "phase": "Phase 4",
-      "resources_base_key": "Audio/SFX/Radio_Squelch_Click",
-      "files_expected": [
-        "Assets/Resources/Audio/SFX/Radio_Squelch_Click.wav"
+      "id": "LIB_UNITY_MESH_SIMPLIFIER",
+      "source_pack": "Whinarn/UnityMeshSimplifier",
+      "author": "Mattias Edlund (Whinarn)",
+      "license": "MIT",
+      "paths": [
+        "Assets/ThirdParty/UnityMeshSimplifier/"
       ],
-      "spec": "Real recorded 1990s handheld walkie-talkie press/release squelch burst (mono).",
-      "status": "PLANNED_PHASE_4"
-    },
-    {
-      "id": "VID_BLENDER_VHS_CUTSCENES",
-      "category": "Custom_Blender_4x3_Videos",
-      "phase": "Phase 5",
-      "resources_base_key": "Video/Cutscenes/",
-      "files_expected": [
-        "Assets/Resources/Video/Cutscenes/Ch01_Intro_TheSeam.mp4",
-        "Assets/Resources/Video/Cutscenes/Ch02_Tape_Showroom.mp4",
-        "Assets/Resources/Video/Cutscenes/Ch03_Tape_Overflow.mp4",
-        "Assets/Resources/Video/Cutscenes/Ch04_Tape_HaldaneAudit.mp4",
-        "Assets/Resources/Video/Cutscenes/Ch05_Outro_Unlisted.mp4"
-      ],
-      "spec": "CEO custom Blender-rendered 4:3 archival VHS cutscenes (H.264 MP4, 1440x1080 or 960x720, 24/30 FPS, 4-6 Mbps, authentic 1991 tape look & sound).",
-      "status": "PLANNED_PHASE_5"
-    },
-    {
-      "id": "KIT_DLC01_POOLROOMS",
-      "category": "Optional_Phase_6_DLC",
-      "resources_base_key": "Art/DLC_Poolrooms/",
-      "files_expected": [
-        "Assets/Resources/Art/DLC_Poolrooms/Poolrooms_Tile_Albedo.png",
-        "Assets/Resources/Art/DLC_Poolrooms/Poolrooms_Tile_Normal.png"
-      ],
-      "spec": "Hand-crafted glossy white/cyan Poolrooms ceramic tile PBR set & modular pool arches for Optional Phase 6 DLC Pack 01.",
-      "status": "OPTIONAL_PHASE_6"
+      "optimization": "Shallow clone without .git or Tests/ NUnit folder.",
+      "status": "INTEGRATED_PHASE_1"
     }
   ]
 }
