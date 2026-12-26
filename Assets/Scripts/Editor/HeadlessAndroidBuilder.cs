@@ -10,6 +10,10 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Backrooms.Runtime.Level0;
 using Backrooms.Runtime.Platform;
+using Material = UnityEngine.Material;
+using Vector2 = UnityEngine.Vector2;
+using Vector3 = UnityEngine.Vector3;
+using SerializedObject = UnityEditor.SerializedObject;
 
 namespace Backrooms.Editor
 {
