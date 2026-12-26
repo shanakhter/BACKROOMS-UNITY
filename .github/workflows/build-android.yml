@@ -3,7 +3,8 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    tags:
+      - 'v*'
 
 jobs:
   build-android:
@@ -22,25 +23,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Library
-          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-Android-${{ hashFiles('Packages/manifest.json', 'Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
           restore-keys: |
             Library-Android-
 
-      - name: Build Android APK
+      - name: Build Android APK (Runs 8 PreBuildSelfTests + HeadlessAndroidBuilder)
         uses: game-ci/unity-builder@v6.0.1
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          VIVOX_SERVER: ${{ secrets.VIVOX_SERVER }}
+          VIVOX_DOMAIN: ${{ secrets.VIVOX_DOMAIN }}
+          VIVOX_ISSUER: ${{ secrets.VIVOX_ISSUER }}
         with:
           targetPlatform: Android
           unityVersion: auto
           androidExportType: androidPackage
-          buildName: Breachline
+          buildName: BackroomsUnlisted
           buildsPath: build
+          buildMethod: Backrooms.Editor.HeadlessAndroidBuilder.BuildApk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Breachline-APK
+          name: Backrooms-Unlisted-APK
           path: build/Android/*.apk
+          if-no-files-found: error

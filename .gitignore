@@ -1,0 +1,59 @@
+# Unity generated directories
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# Asset meta data should only be ignored when the corresponding asset is also ignored
+!/[Aa]ssets/**/*.meta
+
+# Generated local scenes produced by HeadlessAndroidBuilder during CI
+/Assets/Scenes/Boot.unity
+/Assets/Scenes/Boot.unity.meta
+
+# IDE & OS files
+.vs/
+.vscode/
+.idea/
+.gradle/
+ExportedObj/
+.consulo/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+sysinfo.txt
+*.apk
+*.aab
+*.unitypackage
+*.app
+.DS_Store
+Thumbs.db
+
+# STRICT SECRET PROTECTION (NEVER COMMIT)
+*.ulf
+*.alf
+*.keystore
+*.jks
+Assets/Resources/VivoxRuntimeConfig.json
+Assets/Resources/VivoxRuntimeConfig.json.meta
+.env
+.env.*

@@ -1,0 +1,16 @@
+{
+  "name": "Backrooms.Runtime",
+  "rootNamespace": "Backrooms.Runtime",
+  "references": [
+    "Backrooms.Core"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
