@@ -779,12 +779,9 @@ namespace Backrooms.Runtime.Level0
 
         private void ApplyQualityPreset(int idx)
         {
-            UniversalRenderPipelineAsset target = idx switch
-            {
-                1 => presetHigh ?? presetBalanced,
-                2 => presetUltra ?? presetBalanced,
-                _ => presetBalanced
-            };
+            UniversalRenderPipelineAsset target = presetBalanced;
+            if (idx == 1 && presetHigh != null) target = presetHigh;
+            else if (idx == 2 && presetUltra != null) target = presetUltra;
             if (target != null)
             {
                 QualitySettings.renderPipeline = target;

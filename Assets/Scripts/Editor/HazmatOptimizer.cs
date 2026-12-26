@@ -131,7 +131,11 @@ namespace Backrooms.Editor
                     lod2R.Add(CreateLodSibling(srcSmr, m2, assignedMat, SkinQuality.Bone2, "_LOD2"));
                 }
 
-                LODGroup lodGroup = root.GetComponent<LODGroup>() ?? root.AddComponent<LODGroup>();
+                LODGroup lodGroup = root.GetComponent<LODGroup>();
+                if (lodGroup == null)
+                {
+                    lodGroup = root.AddComponent<LODGroup>();
+                }
                 LOD[] lods = new LOD[3];
                 lods[0] = new LOD(0.35f, lod0R.ToArray());
                 lods[1] = new LOD(0.14f, lod1R.ToArray());

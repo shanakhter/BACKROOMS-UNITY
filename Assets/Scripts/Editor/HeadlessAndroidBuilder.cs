@@ -137,8 +137,8 @@ namespace Backrooms.Editor
                 ctrl.filingCabinetPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Office_FilingCabinet2Drawer_clean.obj");
                 ctrl.vcrPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Electronics_VCR_dirty.obj");
                 ctrl.smokeDetectorPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Overhead_CeilSmokeDetector_abandoned.obj");
-                ctrl.flashlightPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(FlashlightOptimizer.PrefabOutputPath)
-                                        ?? LoadModel(FlashlightOptimizer.SourceGlbPath);
+                ctrl.flashlightPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(FlashlightOptimizer.PrefabOutputPath);
+                if (ctrl.flashlightPrefab == null) ctrl.flashlightPrefab = LoadModel(FlashlightOptimizer.SourceGlbPath);
                 ctrl.hazmatLodPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(HazmatOptimizer.PrefabOutputPath);
 
                 ctrl.footstepClips = LoadFootsteps();
@@ -360,8 +360,10 @@ namespace Backrooms.Editor
         private static Material BuildUrpLitMat(string fileName, string texPrefix, float bumpScale, float smoothness, float parallax, Vector2? tileScale = null)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path) ?? new Material(sh);
+            Shader sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
             mat.shader = sh;
             mat.SetColor("_BaseColor", Color.white);
             mat.SetFloat("_Smoothness", smoothness);
@@ -399,8 +401,10 @@ namespace Backrooms.Editor
         private static Material BuildSolidLitMat(string fileName, Color col, float metallic, float smoothness)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path) ?? new Material(sh);
+            Shader sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
             mat.shader = sh;
             mat.SetColor("_BaseColor", col);
             mat.SetFloat("_Metallic", metallic);
@@ -413,8 +417,10 @@ namespace Backrooms.Editor
         private static Material BuildUnlitMat(string fileName, Color col)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path) ?? new Material(sh);
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Color");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
             mat.shader = sh;
             mat.SetColor("_BaseColor", col);
             mat.enableInstancing = true;
@@ -425,8 +431,10 @@ namespace Backrooms.Editor
         private static Material BuildLeakDecalMat(string fileName, string texPrefix, float smoothness)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Backrooms/LeanLeakDecal") ?? Shader.Find("Universal Render Pipeline/Lit");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path) ?? new Material(sh);
+            Shader sh = Shader.Find("Backrooms/LeanLeakDecal");
+            if (sh == null) sh = Shader.Find("Universal Render Pipeline/Lit");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
             mat.shader = sh;
             mat.SetColor("_BaseColor", Color.white);
             Texture2D albedo = AssetDatabase.LoadAssetAtPath<Texture2D>(texPrefix + "_Albedo.png");
@@ -442,8 +450,10 @@ namespace Backrooms.Editor
         private static Material BuildBeamMat(string fileName)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Backrooms/VolumetricFlashlightBeam") ?? Shader.Find("Universal Render Pipeline/Unlit");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path) ?? new Material(sh);
+            Shader sh = Shader.Find("Backrooms/VolumetricFlashlightBeam");
+            if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
             mat.shader = sh;
             SaveMat(mat, path);
             return mat;
