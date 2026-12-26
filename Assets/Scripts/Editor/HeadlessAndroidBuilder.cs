@@ -60,6 +60,7 @@ namespace Backrooms.Editor
                 PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
                 PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+                PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
                 EditorUserBuildSettings.buildAppBundle = false;
 
                 var options = new BuildPlayerOptions

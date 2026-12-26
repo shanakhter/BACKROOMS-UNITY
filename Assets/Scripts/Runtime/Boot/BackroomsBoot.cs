@@ -36,10 +36,14 @@ namespace Backrooms.Runtime.Boot
 
         private GUIStyle _recStyle;
         private GUIStyle _devBannerStyle;
+        private GUIStyle _diagStyle;
+        private float _smoothedFps = 60f;
         private const float MoveSpeed = 3.4f;
 
         private void Start()
         {
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.pixelLightCount = 5;
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
@@ -87,12 +91,13 @@ namespace Backrooms.Runtime.Boot
             const float h = 3.2f;
             const float d = 16f;
 
-            CreateBox("Floor", new Vector3(0f, -0.1f, 0f), new Vector3(w, 0.2f, d), floorMat, 6f, 6f);
-            CreateBox("Ceiling", new Vector3(0f, h + 0.1f, 0f), new Vector3(w, 0.2f, d), ceilMat, 6f, 6f);
-            CreateBox("Wall_North", new Vector3(0f, h * 0.5f, d * 0.5f), new Vector3(w, h, 0.3f), wallMat, 6f, 1.2f);
-            CreateBox("Wall_South", new Vector3(0f, h * 0.5f, -d * 0.5f), new Vector3(w, h, 0.3f), wallMat, 6f, 1.2f);
-            CreateBox("Wall_East", new Vector3(w * 0.5f, h * 0.5f, 0f), new Vector3(0.3f, h, d), wallMat, 6f, 1.2f);
-            CreateBox("Wall_West", new Vector3(-w * 0.5f, h * 0.5f, 0f), new Vector3(0.3f, h, d), wallMat, 6f, 1.2f);
+            // Thick 1.0m floor slab (top surface at y = 0.0) prevents tunneling on slow startup frames
+            CreateBox("Floor", new Vector3(0f, -0.5f, 0f), new Vector3(w, 1.0f, d), floorMat, 6f, 6f);
+            CreateBox("Ceiling", new Vector3(0f, h + 0.25f, 0f), new Vector3(w, 0.5f, d), ceilMat, 6f, 6f);
+            CreateBox("Wall_North", new Vector3(0f, h * 0.5f, d * 0.5f), new Vector3(w, h, 0.4f), wallMat, 6f, 1.2f);
+            CreateBox("Wall_South", new Vector3(0f, h * 0.5f, -d * 0.5f), new Vector3(w, h, 0.4f), wallMat, 6f, 1.2f);
+            CreateBox("Wall_East", new Vector3(w * 0.5f, h * 0.5f, 0f), new Vector3(0.4f, h, d), wallMat, 6f, 1.2f);
+            CreateBox("Wall_West", new Vector3(-w * 0.5f, h * 0.5f, 0f), new Vector3(0.4f, h, d), wallMat, 6f, 1.2f);
 
             // Simple architectural shadow-testing dividers (replaced in Phase 1 by CEO handcrafted kit)
             CreateBox("Partition_A", new Vector3(-3.2f, h * 0.5f, -1.0f), new Vector3(0.35f, h, 7.5f), wallMat, 3f, 1.2f);
@@ -128,17 +133,24 @@ namespace Backrooms.Runtime.Boot
                 pt.intensity = 0.65f;
                 pt.shadows = LightShadows.None;
             }
+            // Flush scaled BoxColliders into the physics world immediately (Unity 6 autoSyncTransforms defaults to false)
+            Physics.SyncTransforms();
         }
 
         private void BuildPlayer()
         {
             var player = new GameObject("Player");
-            player.transform.position = new Vector3(0f, 1.0f, -6.0f);
+            player.transform.position = new Vector3(0f, 1.05f, -6.0f);
 
             _controller = player.AddComponent<CharacterController>();
             _controller.height = 1.72f;
             _controller.radius = 0.32f;
             _controller.center = Vector3.zero;
+            _controller.skinWidth = 0.08f;
+            _controller.stepOffset = 0.3f;
+            _controller.slopeLimit = 45f;
+            _controller.minMoveDistance = 0f;
+            Physics.SyncTransforms();
 
             var pivotObj = new GameObject("CameraPivot");
             pivotObj.transform.SetParent(player.transform, false);
@@ -167,7 +179,9 @@ namespace Backrooms.Runtime.Boot
             _flashlight.range = 24f;
             _flashlight.spotAngle = 56f;
             _flashlight.intensity = 3.0f;
+            _flashlight.renderMode = LightRenderMode.ForcePixel;
             _flashlight.shadows = LightShadows.Soft;
+            _flashlight.shadowResolution = UnityEngine.Rendering.LightShadowResolution.Medium;
             _flashlight.shadowBias = 0.03f;
         }
 
@@ -187,7 +201,14 @@ namespace Backrooms.Runtime.Boot
 
         private void Update()
         {
-            PlayerInputFrame frame = _input.SampleFrame(Time.deltaTime);
+            // Clamp startup/hitch deltaTime so CharacterController cannot tunnel past the floor slab
+            float rawDt = Time.deltaTime;
+            float dt = Mathf.Min(rawDt, 0.05f);
+            if (rawDt > 0.0001f)
+            {
+                _smoothedFps = Mathf.Lerp(_smoothedFps, 1f / rawDt, 0.08f);
+            }
+            PlayerInputFrame frame = _input.SampleFrame(dt);
 
             if (frame.FlashlightToggled)
             {
@@ -208,16 +229,16 @@ namespace Backrooms.Runtime.Boot
             {
                 _verticalVelocity = -2f;
             }
-            _verticalVelocity -= 12f * Time.deltaTime;
+            _verticalVelocity -= 12f * dt;
 
             Vector3 velocity = moveDir * MoveSpeed;
             velocity.y = _verticalVelocity;
-            _controller.Move(velocity * Time.deltaTime);
+            _controller.Move(velocity * dt);
 
             float speedRatio = moveDir.magnitude;
             if (speedRatio > 0.05f && _controller.isGrounded)
             {
-                _bobTimer += Time.deltaTime * (7.5f * speedRatio);
+                _bobTimer += dt * (7.5f * speedRatio);
                 float bobY = Mathf.Sin(_bobTimer) * 0.032f;
                 float bobX = Mathf.Cos(_bobTimer * 0.5f) * 0.018f;
                 _cameraPivot.localPosition = new Vector3(bobX, 0.66f + bobY, 0f);
@@ -227,46 +248,65 @@ namespace Backrooms.Runtime.Boot
                 _cameraPivot.localPosition = Vector3.Lerp(
                     _cameraPivot.localPosition,
                     new Vector3(0f, 0.66f, 0f),
-                    Time.deltaTime * 8f);
+                    dt * 8f);
             }
 
             Vector3 targetFlashPos = _cameraPivot.TransformPoint(new Vector3(0.14f, -0.10f, 0.12f));
-            _flashlightPivot.position = Vector3.Lerp(_flashlightPivot.position, targetFlashPos, Time.deltaTime * 16f);
-            _flashlightPivot.rotation = Quaternion.Slerp(_flashlightPivot.rotation, _cameraPivot.rotation, Time.deltaTime * 11f);
+            _flashlightPivot.position = Vector3.Lerp(_flashlightPivot.position, targetFlashPos, dt * 16f);
+            _flashlightPivot.rotation = Quaternion.Slerp(_flashlightPivot.rotation, _cameraPivot.rotation, dt * 11f);
             _flashlight.enabled = _flashlightOn;
         }
 
         private void OnGUI()
         {
+            float uiScale = Mathf.Clamp(Screen.height / 720f, 1.0f, 2.5f);
+            Rect safe = Screen.safeArea;
+            float leftX = safe.xMin + 24f * uiScale;
+            float topY = (Screen.height - safe.yMax) + 18f * uiScale;
+
             if (_recStyle == null)
             {
                 _recStyle = new GUIStyle(GUI.skin.label)
                 {
-                    fontSize = 26,
                     fontStyle = FontStyle.Bold
                 };
-                _recStyle.normal.textColor = new Color(0.95f, 0.95f, 0.92f, 0.85f);
+                _recStyle.normal.textColor = new Color(0.95f, 0.95f, 0.92f, 0.88f);
 
-                _devBannerStyle = new GUIStyle(GUI.skin.label)
-                {
-                    fontSize = 18
-                };
-                _devBannerStyle.normal.textColor = new Color(0.95f, 0.82f, 0.35f, 0.85f);
+                _devBannerStyle = new GUIStyle(GUI.skin.label);
+                _devBannerStyle.normal.textColor = new Color(0.95f, 0.82f, 0.35f, 0.88f);
+
+                _diagStyle = new GUIStyle(GUI.skin.label);
+                _diagStyle.normal.textColor = new Color(0.75f, 0.92f, 0.80f, 0.82f);
             }
+
+            _recStyle.fontSize = Mathf.RoundToInt(22f * uiScale);
+            _devBannerStyle.fontSize = Mathf.RoundToInt(15f * uiScale);
+            _diagStyle.fontSize = Mathf.RoundToInt(14f * uiScale);
 
             int secs = Mathf.FloorToInt(Time.time);
             int hh = secs / 3600;
             int mm = (secs % 3600) / 60;
             int ss = secs % 60;
             string dot = (secs % 2 == 0) ? "● " : "  ";
-            GUI.Label(new Rect(28f, 22f, 540f, 44f), $"{dot}REC  {hh:00}:{mm:00}:{ss:00}  | UNLISTED [P0]", _recStyle);
+            GUI.Label(new Rect(leftX, topY, 520f * uiScale, 36f * uiScale), $"{dot}REC  {hh:00}:{mm:00}:{ss:00}  | UNLISTED [P0]", _recStyle);
 
+            float nextY = topY + 34f * uiScale;
             if (_assetLoader != null && _assetLoader.IsUsingAnyDevGreybox)
             {
                 GUI.Label(
-                    new Rect(28f, 66f, 760f, 36f),
+                    new Rect(leftX, nextY, 760f * uiScale, 28f * uiScale),
                     $"[DEV GREYBOX] Waiting for {_assetLoader.MissingRealAssets.Count} real CEO assets (see ASSET_MANIFEST.json)",
                     _devBannerStyle);
+                nextY += 26f * uiScale;
+            }
+
+            if (_controller != null)
+            {
+                Vector3 p = _controller.transform.position;
+                GUI.Label(
+                    new Rect(leftX, nextY, 620f * uiScale, 26f * uiScale),
+                    $"POS ({p.x:F1}, {p.y:F2}, {p.z:F1})  |  GROUNDED: {(_controller.isGrounded ? "YES" : "NO")}  |  FPS: {Mathf.RoundToInt(_smoothedFps)}",
+                    _diagStyle);
             }
 
             _input?.RenderOverlayGui();
@@ -282,6 +322,10 @@ namespace Backrooms.Runtime.Boot
             var instMat = new Material(mat);
             instMat.mainTextureScale = new Vector2(tileX, tileY);
             box.GetComponent<MeshRenderer>().sharedMaterial = instMat;
+            if (box.GetComponent<BoxCollider>() == null)
+            {
+                box.AddComponent<BoxCollider>();
+            }
             return box;
         }
     }
