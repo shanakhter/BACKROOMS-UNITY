@@ -161,15 +161,15 @@ namespace Backrooms.Runtime.Level0
             Vector2 lookDelta = Vector2.zero;
             float splitX = Screen.width * 0.44f;
 
-            if (Input.touchCount == 0)
+            if (UnityEngine.Input.touchCount == 0)
             {
                 _moveFingerId = -1;
                 _lookFingerId = -1;
             }
 
-            for (int i = 0; i < Input.touchCount; i++)
+            for (int i = 0; i < UnityEngine.Input.touchCount; i++)
             {
-                Touch t = Input.GetTouch(i);
+                Touch t = UnityEngine.Input.GetTouch(i);
                 Vector2 guiPos = new Vector2(t.position.x, Screen.height - t.position.y);
 
                 if (t.phase == TouchPhase.Began)
@@ -215,11 +215,11 @@ namespace Backrooms.Runtime.Level0
 
             // Desktop/Editor convenience fallback
 #if UNITY_EDITOR || UNITY_STANDALONE
-            moveAxes += new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
+            moveAxes += new Vector2(UnityEngine.Input.GetAxisRaw("Horizontal"), UnityEngine.Input.GetAxisRaw("Vertical"));
             moveAxes = Vector2.ClampMagnitude(moveAxes, 1f);
-            if (Input.GetKeyDown(KeyCode.F)) _pendingTorchToggle = true;
-            _crouchActive = Input.GetKey(KeyCode.C) || Input.GetKey(KeyCode.LeftControl);
-            _sprintActive = Input.GetKey(KeyCode.LeftShift);
+            if (UnityEngine.Input.GetKeyDown(KeyCode.F)) _pendingTorchToggle = true;
+            _crouchActive = UnityEngine.Input.GetKey(KeyCode.C) || UnityEngine.Input.GetKey(KeyCode.LeftControl);
+            _sprintActive = UnityEngine.Input.GetKey(KeyCode.LeftShift);
 #endif
 
             bool torchToggled = _pendingTorchToggle;
