@@ -9,10 +9,13 @@ using UnityEngine.Rendering.Universal;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// Creates the three Unity 6 URP Forward+ quality presets (A71_Balanced default,
-    /// A71_High, Showcase_Ultra) plus the lightweight A24 Global Volume profile,
-    /// assigns them to GraphicsSettings and QualitySettings, and returns them for
-    /// runtime debug switching on Samsung Galaxy A71 4G (Adreno 618).
+    /// Phase 1.1 / T-101 URP Forward+ quality presets tuned for Samsung Galaxy A71 4G (Adreno 618):
+    /// - A71_Balanced (DEFAULT): Forward+, 0.85x, NO Depth prepass (SSAO OFF, no DecalFeature),
+    ///   1 shadow-casting light (Flashlight SpotLight, 512-1024px, 16m, 1 cascade).
+    /// - A71_High: Forward+, 1.0x, Half-Res SSAO ON, 1024px shadows.
+    /// - Showcase_Ultra: Forward+, 1.0x, High SSAO + ScreenSpace DecalFeature, 2048px shadows.
+    /// Global Volume includes found-footage camcorder optics (ACES, Contrast +14, Saturation -8,
+    /// Bloom Threshold 0.95 / Intensity 0.28 / Scatter 0.68, Chromatic Aberration 0.07, FilmGrain 0.16).
     /// </summary>
     public static class UrpSetupBuilder
     {
@@ -39,21 +42,26 @@ namespace Backrooms.Editor
             Directory.CreateDirectory(UrpDir);
 
             UrpPresetBundle bundle;
+            // Balanced: zero DepthNormals prepass (SSAO OFF, offset-quad decals instead of ScreenSpace DecalFeature)
             bundle.Balanced = CreateOrUpdatePreset(
                 BalancedAssetPath,
                 BalancedRendererPath,
                 "URP_A71_Balanced",
                 "Renderer_A71_Balanced",
                 renderScale: 0.85f,
-                shadowResolution: 1024,
-                shadowDistance: 18f,
+                shadowResolution: 512,
+                additionalShadowRes: 512,
+                shadowDistance: 16f,
                 shadowCascades: 1,
+                enableDepthTexture: false,
+                enableSsao: false,
                 ssaoDownsample: true,
                 ssaoIntensity: 0.45f,
                 ssaoRadius: 0.35f,
-                ssaoQualityLevel: 0, // Low/Med
-                useDecalFeature: true);
+                ssaoQualityLevel: 0,
+                useDecalFeature: false);
 
+            // High: native 1.0x + half-res SSAO ON
             bundle.High = CreateOrUpdatePreset(
                 HighAssetPath,
                 HighRendererPath,
@@ -61,14 +69,18 @@ namespace Backrooms.Editor
                 "Renderer_A71_High",
                 renderScale: 1.0f,
                 shadowResolution: 1024,
-                shadowDistance: 22f,
+                additionalShadowRes: 1024,
+                shadowDistance: 20f,
                 shadowCascades: 1,
+                enableDepthTexture: true,
+                enableSsao: true,
                 ssaoDownsample: true,
-                ssaoIntensity: 0.50f,
-                ssaoRadius: 0.35f,
-                ssaoQualityLevel: 1, // Medium
-                useDecalFeature: true);
+                ssaoIntensity: 0.48f,
+                ssaoRadius: 0.34f,
+                ssaoQualityLevel: 1,
+                useDecalFeature: false);
 
+            // Ultra: full showcase (SSAO High + ScreenSpace Decals + 2048px shadows)
             bundle.Ultra = CreateOrUpdatePreset(
                 UltraAssetPath,
                 UltraRendererPath,
@@ -76,12 +88,15 @@ namespace Backrooms.Editor
                 "Renderer_Showcase_Ultra",
                 renderScale: 1.0f,
                 shadowResolution: 2048,
-                shadowDistance: 28f,
+                additionalShadowRes: 2048,
+                shadowDistance: 26f,
                 shadowCascades: 2,
+                enableDepthTexture: true,
+                enableSsao: true,
                 ssaoDownsample: false,
-                ssaoIntensity: 0.58f,
-                ssaoRadius: 0.38f,
-                ssaoQualityLevel: 2, // High
+                ssaoIntensity: 0.55f,
+                ssaoRadius: 0.36f,
+                ssaoQualityLevel: 2,
                 useDecalFeature: true);
 
             bundle.GlobalVolume = CreateOrUpdateGlobalVolumeProfile();
@@ -92,7 +107,7 @@ namespace Backrooms.Editor
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            Debug.Log("[Backrooms: Unlisted] URP Forward+ presets built and assigned (default: A71_Balanced @ 0.85x).");
+            Debug.Log("[Backrooms: Unlisted] T-101 URP Forward+ presets built (Balanced: 0.85x, NO Depth prepass, SSAO OFF, 1 shadow SpotLight).");
             return bundle;
         }
 
@@ -103,23 +118,21 @@ namespace Backrooms.Editor
             string rendererName,
             float renderScale,
             int shadowResolution,
+            int additionalShadowRes,
             float shadowDistance,
             int shadowCascades,
+            bool enableDepthTexture,
+            bool enableSsao,
             bool ssaoDownsample,
             float ssaoIntensity,
             float ssaoRadius,
             int ssaoQualityLevel,
             bool useDecalFeature)
         {
-            // Recreate cleanly if missing so headless CI always generates fresh valid sub-assets.
             if (AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(assetPath) != null)
-            {
                 AssetDatabase.DeleteAsset(assetPath);
-            }
             if (AssetDatabase.LoadAssetAtPath<UniversalRendererData>(rendererPath) != null)
-            {
                 AssetDatabase.DeleteAsset(rendererPath);
-            }
 
             UniversalRendererData rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
             rendererData.name = rendererName;
@@ -129,10 +142,10 @@ namespace Backrooms.Editor
             rendererData.intermediateTextureMode = IntermediateTextureMode.Auto;
             AssetDatabase.CreateAsset(rendererData, rendererPath);
 
-            // 1) Screen Space Ambient Occlusion (crisp wall-to-carpet contact shadows)
-            AddSsaoFeature(rendererData, ssaoDownsample, ssaoIntensity, ssaoRadius, ssaoQualityLevel);
-
-            // 2) Decal Renderer Feature (Screen Space — avoids mobile DBuffer overhead)
+            if (enableSsao)
+            {
+                AddSsaoFeature(rendererData, ssaoDownsample, ssaoIntensity, ssaoRadius, ssaoQualityLevel);
+            }
             if (useDecalFeature)
             {
                 AddDecalFeature(rendererData);
@@ -150,7 +163,7 @@ namespace Backrooms.Editor
             urp.msaaSampleCount = 1;
             urp.useSRPBatcher = true;
             urp.supportsCameraOpaqueTexture = false;
-            urp.supportsCameraDepthTexture = true; // Needed for Screen Space SSAO & Decals
+            urp.supportsCameraDepthTexture = enableDepthTexture;
 
             SerializedObject so = new SerializedObject(urp);
             SetIntProp(so, "m_UpscalingFilter", 0); // Auto / Bilinear
@@ -159,8 +172,14 @@ namespace Backrooms.Editor
             SetBoolProp(so, "m_MainLightShadowsSupported", true);
             SetIntProp(so, "m_MainLightShadowmapResolution", shadowResolution);
             SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // PerPixel (Forward+ clustered)
-            SetBoolProp(so, "m_AdditionalLightShadowsSupported", false);
+            // CRITICAL: Tactical Flashlight is a SpotLight (Additional Light) — enable shadow map!
+            SetBoolProp(so, "m_AdditionalLightShadowsSupported", true);
+            SetIntProp(so, "m_AdditionalLightsShadowmapResolution", additionalShadowRes);
+            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierLow", 512);
+            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierMedium", 1024);
+            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierHigh", Mathf.Max(1024, additionalShadowRes));
             SetIntProp(so, "m_AdditionalLightsCookieResolution", 1024);
+            SetIntProp(so, "m_SoftShadowQuality", shadowResolution <= 512 ? 1 : 2); // Low/Medium PCF
             SetIntProp(so, "m_VolumeFrameworkUpdateMode", 1); // ViaScripting
             SetBoolProp(so, "m_EnableLODCrossFade", false);
             SetIntProp(so, "m_DefaultRendererIndex", 0);
@@ -180,11 +199,7 @@ namespace Backrooms.Editor
         {
             Type ssaoType = typeof(UniversalRendererData).Assembly.GetType(
                 "UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-            if (ssaoType == null)
-            {
-                Debug.LogWarning("[Backrooms: Unlisted] ScreenSpaceAmbientOcclusion type not found in URP assembly.");
-                return;
-            }
+            if (ssaoType == null) return;
 
             ScriptableRendererFeature feature = (ScriptableRendererFeature)ScriptableObject.CreateInstance(ssaoType);
             feature.name = "SSAO";
@@ -201,10 +216,8 @@ namespace Backrooms.Editor
                 SetRelativeFloat(settings, "Intensity", intensity);
                 SetRelativeFloat(settings, "DirectLightingStrength", 0.20f);
                 SetRelativeFloat(settings, "Radius", radius);
-                // NormalSamples: 0=Low, 1=Medium, 2=High (only valid if present in this URP version)
-                SetRelativeEnumIfExists(settings, "Source", 0); // Depth (lighter than DepthNormals prepass on mobile)
+                SetRelativeEnumIfExists(settings, "Source", 0); // Depth
                 SetRelativeEnumIfExists(settings, "NormalSamples", qualityLevel == 0 ? 0 : (qualityLevel == 1 ? 1 : 2));
-                // SampleCount / Samples (URP 17 may use Samples enum or SampleCount int)
                 SetRelativeEnumIfExists(settings, "Samples", qualityLevel == 0 ? 0 : (qualityLevel == 1 ? 1 : 2));
                 SetRelativeIntIfExists(settings, "SampleCount", qualityLevel == 0 ? 4 : (qualityLevel == 1 ? 8 : 12));
                 SetRelativeFloat(settings, "Falloff", 60f);
@@ -217,11 +230,7 @@ namespace Backrooms.Editor
         {
             Type decalType = typeof(UniversalRendererData).Assembly.GetType(
                 "UnityEngine.Rendering.Universal.DecalRendererFeature");
-            if (decalType == null)
-            {
-                Debug.LogWarning("[Backrooms: Unlisted] DecalRendererFeature type not found in URP assembly.");
-                return;
-            }
+            if (decalType == null) return;
 
             ScriptableRendererFeature feature = (ScriptableRendererFeature)ScriptableObject.CreateInstance(decalType);
             feature.name = "Decals_ScreenSpace";
@@ -233,9 +242,8 @@ namespace Backrooms.Editor
             SerializedProperty settings = fso.FindProperty("m_Settings");
             if (settings != null)
             {
-                // DecalTechniqueOption: 0=Automatic, 1=DBuffer, 2=ScreenSpace
                 SetRelativeEnumIfExists(settings, "technique", 2);
-                SetRelativeFloat(settings, "maxDrawDistance", 32f);
+                SetRelativeFloat(settings, "maxDrawDistance", 28f);
             }
             fso.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(feature);
@@ -269,9 +277,7 @@ namespace Backrooms.Editor
         private static VolumeProfile CreateOrUpdateGlobalVolumeProfile()
         {
             if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath) != null)
-            {
                 AssetDatabase.DeleteAsset(VolumeProfilePath);
-            }
 
             VolumeProfile profile = ScriptableObject.CreateInstance<VolumeProfile>();
             profile.name = "GlobalVolumeProfile";
@@ -283,44 +289,50 @@ namespace Backrooms.Editor
             tonemapping.mode.value = TonemappingMode.ACES;
             AssetDatabase.AddObjectToAsset(tonemapping, profile);
 
-            // Subtle fluorescent diffuser Bloom ONLY (HQ filtering OFF for Adreno 618)
+            // Soft ceiling diffuser glow (HQ filtering OFF for Adreno 618)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 1.05f;
+            bloom.threshold.value = 0.95f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.22f;
+            bloom.intensity.value = 0.28f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.65f;
+            bloom.scatter.value = 0.68f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
-            // A24 archival yellow color grade
+            // Found-footage contrast & A24 archival yellow balance
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.10f;
+            ca.postExposure.value = 0.14f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 6f;
+            ca.contrast.value = 14f;
             ca.saturation.overrideState = true;
-            ca.saturation.value = -10f;
+            ca.saturation.value = -8f;
             ca.colorFilter.overrideState = true;
-            ca.colorFilter.value = new Color(1.0f, 0.97f, 0.89f, 1f);
+            ca.colorFilter.value = new Color(1.0f, 0.96f, 0.87f, 1f);
             AssetDatabase.AddObjectToAsset(ca, profile);
+
+            // Subtle camcorder lens chromatic aberration (single uber pass, near zero cost)
+            ChromaticAberration chroma = profile.Add<ChromaticAberration>(true);
+            chroma.intensity.overrideState = true;
+            chroma.intensity.value = 0.07f;
+            AssetDatabase.AddObjectToAsset(chroma, profile);
 
             // Subtle lens vignette
             Vignette vignette = profile.Add<Vignette>(true);
             vignette.intensity.overrideState = true;
-            vignette.intensity.value = 0.22f;
+            vignette.intensity.value = 0.24f;
             vignette.smoothness.overrideState = true;
-            vignette.smoothness.value = 0.45f;
+            vignette.smoothness.value = 0.50f;
             AssetDatabase.AddObjectToAsset(vignette, profile);
 
-            // Thin 1 CMOS grain masking 0.85x scale cleanly
+            // Thin 1 CMOS grain
             FilmGrain grain = profile.Add<FilmGrain>(true);
             grain.type.overrideState = true;
             grain.type.value = FilmGrainLookup.Thin1;
             grain.intensity.overrideState = true;
-            grain.intensity.value = 0.14f;
+            grain.intensity.value = 0.16f;
             grain.response.overrideState = true;
             grain.response.value = 0.8f;
             AssetDatabase.AddObjectToAsset(grain, profile);
@@ -372,7 +384,6 @@ namespace Backrooms.Editor
                 if (p.propertyType == SerializedPropertyType.Enum) p.enumValueIndex = Mathf.Clamp(value, 0, Math.Max(0, p.enumNames.Length - 1));
                 else p.intValue = value;
             }
-            else Debug.Log($"[UrpSetupBuilder] Property '{name}' not present in this URP version (skipped).");
         }
 
         private static void SetBoolProp(SerializedObject so, string name, bool value)

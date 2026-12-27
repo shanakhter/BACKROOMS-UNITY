@@ -33,7 +33,9 @@ namespace Backrooms.Editor
                           lowName.EndsWith("_roughness.png") || lowName.EndsWith("_metallic.png");
             bool isDecal = lowPath.Contains("/decals/");
             bool isCookie = lowPath.Contains("/cookies/") || lowName.Contains("cookie");
+            bool isDustFx = lowPath.Contains("/fx/") || lowName.Contains("dustmote");
             bool isOutletOrTinyProp = lowPath.Contains("/outlets/") || lowPath.Contains("/tiny/");
+            bool isBaseboard = lowName.Contains("baseboard");
             bool isHazmatAlbedo = lowPath.Contains("/hazmat/") && lowName.Contains("albedo");
 
             if (isNormal)
@@ -53,7 +55,16 @@ namespace Backrooms.Editor
                 importer.sRGBTexture = true;
             }
 
-            if (isDecal)
+            if (isDustFx)
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.alphaIsTransparency = true;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.anisoLevel = 1;
+            }
+            else if (isDecal)
             {
                 importer.alphaIsTransparency = true;
                 importer.wrapMode = TextureWrapMode.Clamp;
@@ -73,12 +84,14 @@ namespace Backrooms.Editor
                 importer.anisoLevel = isArchSurface ? 4 : 2;
             }
 
-            importer.mipmapEnabled = true;
+            importer.mipmapEnabled = !isDustFx;
             importer.streamingMipmaps = false;
             importer.isReadable = false;
 
             int maxSize = 1024;
-            if (isCookie) maxSize = 512;
+            if (isDustFx) maxSize = 64;
+            else if (isBaseboard) maxSize = 256;
+            else if (isCookie) maxSize = 512;
             else if (isOutletOrTinyProp) maxSize = 512;
             else if (isHazmatAlbedo) maxSize = 1024;
 

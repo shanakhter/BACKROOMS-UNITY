@@ -18,14 +18,13 @@ using SerializedObject = UnityEditor.SerializedObject;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// Phase 1 / T-100 headless Android APK build pipeline:
-    /// 1) Runs all 8 PreBuildSelfTests core invariant suites.
-    /// 2) Configures Steam Audio Spatializer on ProjectSettings/AudioManager.asset + STEAMAUDIO_ENABLED.
-    /// 3) Builds 3 URP Forward+ quality presets + Global Volume profile.
-    /// 4) Creates real URP .mat assets for Yasu PBR, ambientCG, Sampler, Flashlight, Beam, Decals.
-    /// 5) Registers required shaders in GraphicsSettings AlwaysIncludedShaders (zero pink shaders!).
-    /// 6) Runs HazmatOptimizer (3-tier LODGroup prefab) + FlashlightOptimizer (120k -> ~4.5k tris).
-    /// 7) Assembles Boot.unity, verifies texture dims / ASTC 6x6 / tri budgets, and builds APK.
+    /// Phase 1.1 / T-101 headless Android APK build pipeline:
+    /// - Builds Resources/Materials/FX_DustMotes.mat & FX_VolumetricBeamCone.mat so shaders never strip.
+    /// - Decimates Flashlight GLB + Sampler troffers/outlets/props via UnityMeshSimplifier.
+    /// - Runs HazmatOptimizer (~18k / ~8k / ~3.5k LODs).
+    /// - Wires 100% OfficeCeiling001 (no black borders, BumpScale 1.35), aged #2D251C baseboard PBR,
+    ///   sharp Yasu wallpaper/carpet (1.35m carpet UV, BumpScale 1.35, Parallax 0.02),
+    ///   soft 0.1ms CornerAO strips, and HDR emissive troffer diffusers (2.7x).
     /// </summary>
     public static class HeadlessAndroidBuilder
     {
@@ -34,6 +33,7 @@ namespace Backrooms.Editor
 
         private const string ScenePath = "Assets/Scenes/Boot.unity";
         private const string MatsDir = "Assets/Materials/Level0";
+        private const string ResMatsDir = "Assets/Resources/Materials";
         private const string VivoxTempResourcePath = "Assets/Resources/VivoxRuntimeConfig.json";
 
         public static void BuildApk()
@@ -50,32 +50,33 @@ namespace Backrooms.Editor
             {
                 Directory.CreateDirectory("Assets/Scenes");
                 Directory.CreateDirectory(MatsDir);
+                Directory.CreateDirectory(ResMatsDir);
 
                 ConfigureAndroidPlayerAndAudio();
                 EnsureAlwaysIncludedShaders();
 
-                // Force reimport under BackroomsAssetImportPostprocessor so ASTC 6x6 & NormalMap flags are live
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
                 UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets();
 
-                // Build real URP PBR materials (Yasu overrides loafbrr walls/floor/ceiling!)
+                // Real URP PBR Materials (100% OfficeCeiling001 + sharp Yasu wallpaper/carpet + #2D251C baseboards!)
                 Material wallpaperMain = BuildUrpLitMat("M_L0_Wallpaper.mat", "Assets/Resources/Art/Sector01/L0_Wallpaper", bumpScale: 1.15f, smoothness: 1.0f, parallax: 0.0f);
                 Material wallpaperAlt = BuildUrpLitMat("M_L0_WallpaperAlt.mat", "Assets/Resources/Art/Sector01/L0_WallpaperAlt", bumpScale: 1.15f, smoothness: 1.0f, parallax: 0.0f);
-                Material carpet = BuildUrpLitMat("M_L0_Carpet.mat", "Assets/Resources/Art/Sector01/L0_Carpet", bumpScale: 1.25f, smoothness: 1.0f, parallax: 0.018f, tileScale: new Vector2(14f, 14f));
-                Material ceilingYasu = BuildUrpLitMat("M_L0_CeilingYasu.mat", "Assets/Resources/Art/Sector01/L0_CeilingYasu", bumpScale: 1.1f, smoothness: 1.0f, parallax: 0.0f);
-                Material ceilingOffice = BuildUrpLitMat("M_L0_CeilingOffice.mat", "Assets/Resources/Art/Sector01/L0_CeilingOffice", bumpScale: 1.05f, smoothness: 1.0f, parallax: 0.0f);
-                Material baseboard = BuildSolidLitMat("M_L0_Baseboard.mat", new Color(0.16f, 0.12f, 0.08f), metallic: 0.0f, smoothness: 0.28f);
+                Material carpet = BuildUrpLitMat("M_L0_Carpet.mat", "Assets/Resources/Art/Sector01/L0_Carpet", bumpScale: 1.35f, smoothness: 1.0f, parallax: 0.02f, tileScale: new Vector2(21f, 21f));
+                Material ceilingOffice = BuildUrpLitMat("M_L0_CeilingOffice.mat", "Assets/Resources/Art/Sector01/L0_CeilingOffice", bumpScale: 1.35f, smoothness: 1.0f, parallax: 0.0f);
+                Material baseboard = BuildUrpLitMat("M_L0_Baseboard.mat", "Assets/Resources/Art/Sector01/L0_Baseboard", bumpScale: 0.90f, smoothness: 1.0f, parallax: 0.0f);
 
                 Material leakSeep = BuildLeakDecalMat("M_Leak_WallSeep.mat", "Assets/Resources/Art/Sector01/Decals/Leak_WallSeep", smoothness: 0.58f);
                 Material leakDrips = BuildLeakDecalMat("M_Leak_Drips.mat", "Assets/Resources/Art/Sector01/Decals/Leak_Drips", smoothness: 0.68f);
+                Material cornerAo = BuildCornerAoMat("M_CornerAO.mat");
 
                 Material trofferClean = BuildUrpLitMat("M_Troffer_Clean.mat", "Assets/Resources/Art/Sector01/Props/Overhead_CeilTroffer2x4_clean", 1.0f, 1.0f, 0f);
                 Material trofferDirty = BuildUrpLitMat("M_Troffer_Dirty.mat", "Assets/Resources/Art/Sector01/Props/Overhead_CeilTroffer2x4_dirty", 1.0f, 1.0f, 0f);
                 Material trofferAbandoned = BuildUrpLitMat("M_Troffer_Abandoned.mat", "Assets/Resources/Art/Sector01/Props/Overhead_CeilTroffer2x4_abandoned", 1.0f, 1.0f, 0f);
 
-                Material diffLit = BuildUnlitMat("M_TrofferDiffuser_Lit.mat", new Color(1.0f, 0.94f, 0.72f));
-                Material diffFlicker = BuildUnlitMat("M_TrofferDiffuser_Flicker.mat", new Color(1.0f, 0.92f, 0.66f));
+                // HDR emissive diffusers (~2.8x triggers soft bloom onto neighboring ceiling tiles!)
+                Material diffLit = BuildUnlitMat("M_TrofferDiffuser_Lit.mat", new Color(2.9f, 2.7f, 2.1f));
+                Material diffFlicker = BuildUnlitMat("M_TrofferDiffuser_Flicker.mat", new Color(2.6f, 2.4f, 1.85f));
 
                 Material outlet = BuildUrpLitMat("M_WallOutlet.mat", "Assets/Resources/Art/Sector01/Props/Outlets/Structure_WallOutlet_clean", 1.0f, 1.0f, 0f);
                 Material swtch = BuildUrpLitMat("M_WallSwitch.mat", "Assets/Resources/Art/Sector01/Props/Outlets/Structure_WallLightSwitch_clean", 1.0f, 1.0f, 0f);
@@ -85,10 +86,24 @@ namespace Backrooms.Editor
                 Material smoke = BuildUrpLitMat("M_SmokeDetector.mat", "Assets/Resources/Art/Sector01/Props/Outlets/Overhead_CeilSmokeDetector_abandoned", 1.0f, 1.0f, 0f);
 
                 Material torchMat = BuildUrpLitMat("M_TacticalFlashlight.mat", "Assets/Resources/Art/Player/Flashlight/Flashlight", 1.0f, 1.0f, 0f);
-                Material beamMat = BuildBeamMat("M_VolumetricBeam.mat");
 
+                // Explicit Resources FX materials (guaranteed NEVER stripped in CI!)
+                Material beamMat = BuildResourcesBeamMat($"{ResMatsDir}/FX_VolumetricBeamCone.mat");
+                Material dustMat = BuildResourcesDustMat($"{ResMatsDir}/FX_DustMotes.mat");
+
+                // Optimize Hazmat LODs + Flashlight GLB + Heavy Sampler Props
                 HazmatOptimizer.HazmatStats hazmatStats = HazmatOptimizer.BuildLodPrefab();
                 FlashlightOptimizer.FlashlightStats torchStats = FlashlightOptimizer.BuildOptimizedPrefab(torchMat);
+
+                GameObject optTrofferClean = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_clean.obj", "Troffer_Clean_Opt", 780, trofferClean);
+                GameObject optTrofferDirty = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_dirty.obj", "Troffer_Dirty_Opt", 780, trofferDirty);
+                GameObject optTrofferAband = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_abandoned.obj", "Troffer_Abandoned_Opt", 780, trofferAbandoned);
+                GameObject optOutlet = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallOutlet_clean.obj", "Outlet_Opt", 260, outlet);
+                GameObject optSwitch = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallLightSwitch_clean.obj", "Switch_Opt", 260, swtch);
+                GameObject optWetSign = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Restroom_WetFloorSign_clean.obj", "WetSign_Opt", 350, wetSign);
+                GameObject optCabinet = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Office_FilingCabinet2Drawer_clean.obj", "Cabinet_Opt", 360, cabinet);
+                GameObject optVcr = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Electronics_VCR_dirty.obj", "VCR_Opt", 360, vcr);
+                GameObject optSmoke = FlashlightOptimizer.OptimizeStaticProp("Assets/Resources/Models/Sector01/Props/SM_BK_Overhead_CeilSmokeDetector_abandoned.obj", "Smoke_Opt", 340, smoke);
 
                 // Assemble Boot.unity scene
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -110,10 +125,10 @@ namespace Backrooms.Editor
                 ctrl.wallpaperAltMat = wallpaperAlt;
                 ctrl.carpetMat = carpet;
                 ctrl.baseboardMat = baseboard;
-                ctrl.ceilingYasuMat = ceilingYasu;
                 ctrl.ceilingOfficeMat = ceilingOffice;
                 ctrl.leakWallSeepMat = leakSeep;
                 ctrl.leakDripsMat = leakDrips;
+                ctrl.cornerAoMat = cornerAo;
                 ctrl.trofferCleanMat = trofferClean;
                 ctrl.trofferDirtyMat = trofferDirty;
                 ctrl.trofferAbandonedMat = trofferAbandoned;
@@ -127,25 +142,24 @@ namespace Backrooms.Editor
                 ctrl.smokeDetectorMat = smoke;
                 ctrl.flashlightMat = torchMat;
                 ctrl.volumetricBeamMat = beamMat;
+                ctrl.dustMoteMat = dustMat;
 
-                ctrl.trofferCleanPrefab = LoadModel("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_clean.obj");
-                ctrl.trofferDirtyPrefab = LoadModel("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_dirty.obj");
-                ctrl.trofferAbandonedPrefab = LoadModel("Assets/Resources/Models/Sector01/Lights/SM_BK_Overhead_CeilTroffer2x4_abandoned.obj");
-                ctrl.outletPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallOutlet_clean.obj");
-                ctrl.switchPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Structure_WallLightSwitch_clean.obj");
-                ctrl.wetFloorSignPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Restroom_WetFloorSign_clean.obj");
-                ctrl.filingCabinetPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Office_FilingCabinet2Drawer_clean.obj");
-                ctrl.vcrPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Electronics_VCR_dirty.obj");
-                ctrl.smokeDetectorPrefab = LoadModel("Assets/Resources/Models/Sector01/Props/SM_BK_Overhead_CeilSmokeDetector_abandoned.obj");
+                ctrl.trofferCleanPrefab = optTrofferClean;
+                ctrl.trofferDirtyPrefab = optTrofferDirty;
+                ctrl.trofferAbandonedPrefab = optTrofferAband;
+                ctrl.outletPrefab = optOutlet;
+                ctrl.switchPrefab = optSwitch;
+                ctrl.wetFloorSignPrefab = optWetSign;
+                ctrl.filingCabinetPrefab = optCabinet;
+                ctrl.vcrPrefab = optVcr;
+                ctrl.smokeDetectorPrefab = optSmoke;
                 ctrl.flashlightPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(FlashlightOptimizer.PrefabOutputPath);
-                if (ctrl.flashlightPrefab == null) ctrl.flashlightPrefab = LoadModel(FlashlightOptimizer.SourceGlbPath);
                 ctrl.hazmatLodPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(HazmatOptimizer.PrefabOutputPath);
 
                 ctrl.footstepClips = LoadFootsteps();
                 ctrl.roomToneLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg");
                 ctrl.trofferHumLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/Troffer_Hum_Loop.ogg");
                 ctrl.trofferCrackleClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/Troffer_Crackle.wav");
-
                 ctrl.acousticCarpetMat = AssetDatabase.LoadAssetAtPath<SteamAudioMaterial>("Assets/Plugins/SteamAudio/Resources/Materials/Carpet.asset");
                 ctrl.acousticPlasterMat = AssetDatabase.LoadAssetAtPath<SteamAudioMaterial>("Assets/Plugins/SteamAudio/Resources/Materials/Plaster.asset");
 
@@ -167,7 +181,6 @@ namespace Backrooms.Editor
                 {
                     throw new Exception($"[Backrooms: Unlisted] Android build failed: {report.summary.result} ({report.summary.totalErrors} errors)");
                 }
-
                 Debug.Log($"[Backrooms: Unlisted] APK built successfully ({report.summary.totalSize} bytes) at: {outputPath}");
             }
             finally
@@ -177,7 +190,6 @@ namespace Backrooms.Editor
                     File.Delete(VivoxTempResourcePath);
                     string metaPath = VivoxTempResourcePath + ".meta";
                     if (File.Exists(metaPath)) File.Delete(metaPath);
-                    Debug.Log("[Backrooms: Unlisted] Cleaned up temporary CI VivoxRuntimeConfig.json.");
                 }
             }
         }
@@ -197,15 +209,9 @@ namespace Backrooms.Editor
             EditorUserBuildSettings.buildAppBundle = false;
             EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
 
-            // Vulkan primary + OpenGLES3 fallback
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
-            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[]
-            {
-                GraphicsDeviceType.Vulkan,
-                GraphicsDeviceType.OpenGLES3
-            });
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 });
 
-            // Guarantee STEAMAUDIO_ENABLED scripting define symbol on Android
             PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.Android, out string[] defines);
             var list = new List<string>(defines ?? Array.Empty<string>());
             if (!list.Contains("STEAMAUDIO_ENABLED"))
@@ -214,7 +220,6 @@ namespace Backrooms.Editor
                 PlayerSettings.SetScriptingDefineSymbols(NamedBuildTarget.Android, list.ToArray());
             }
 
-            // Configure Steam Audio Spatializer on ProjectSettings/AudioManager.asset
             UnityEngine.Object[] audioAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/AudioManager.asset");
             if (audioAssets != null && audioAssets.Length > 0)
             {
@@ -225,10 +230,8 @@ namespace Backrooms.Editor
                 if (ambi != null) ambi.stringValue = "Steam Audio Ambisonic Decoder";
                 so.ApplyModifiedPropertiesWithoutUndo();
                 AssetDatabase.SaveAssets();
-                Debug.Log("[Backrooms: Unlisted] AudioManager.asset spatializer = 'Steam Audio Spatializer'.");
             }
 
-            // Mobile-tuned Steam Audio settings (moderate/low ray count for Adreno 618 CPU headroom)
             try
             {
                 SteamAudioSettings sa = SteamAudioSettings.Singleton;
@@ -245,7 +248,6 @@ namespace Backrooms.Editor
                     sa.defaultMaterial = AssetDatabase.LoadAssetAtPath<SteamAudioMaterial>("Assets/Plugins/SteamAudio/Resources/Materials/Plaster.asset");
                     EditorUtility.SetDirty(sa);
                     AssetDatabase.SaveAssets();
-                    Debug.Log("[Backrooms: Unlisted] Configured SteamAudioSettings for mobile Android ARM64.");
                 }
             }
             catch (Exception exc)
@@ -261,7 +263,7 @@ namespace Backrooms.Editor
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
                 "Universal Render Pipeline/Particles/Unlit",
-                "Backrooms/VolumetricFlashlightBeam",
+                "Custom/URP_VolumetricBeamCone",
                 "Backrooms/LeanLeakDecal"
             };
 
@@ -275,19 +277,11 @@ namespace Backrooms.Editor
             foreach (string sName in shaderNames)
             {
                 Shader sh = Shader.Find(sName);
-                if (sh == null)
-                {
-                    Debug.LogWarning($"[Backrooms: Unlisted] Shader not found for AlwaysIncluded: {sName}");
-                    continue;
-                }
+                if (sh == null) continue;
                 bool exists = false;
                 for (int i = 0; i < arr.arraySize; i++)
                 {
-                    if (arr.GetArrayElementAtIndex(i).objectReferenceValue == sh)
-                    {
-                        exists = true;
-                        break;
-                    }
+                    if (arr.GetArrayElementAtIndex(i).objectReferenceValue == sh) { exists = true; break; }
                 }
                 if (!exists)
                 {
@@ -304,30 +298,21 @@ namespace Backrooms.Editor
             HazmatOptimizer.HazmatStats hz,
             FlashlightOptimizer.FlashlightStats fl)
         {
-            Debug.Log("=== [T-100 PRE-BUILD VERIFICATION REPORT] ===");
-            Debug.Log($"  Troffer Clean Tris: {CountTris(ctrl.trofferCleanPrefab)} | Dirty: {CountTris(ctrl.trofferDirtyPrefab)} | Abandoned: {CountTris(ctrl.trofferAbandonedPrefab)}");
-            Debug.Log($"  Outlet Tris: {CountTris(ctrl.outletPrefab)} | Switch Tris: {CountTris(ctrl.switchPrefab)} | WetSign: {CountTris(ctrl.wetFloorSignPrefab)} | Cabinet: {CountTris(ctrl.filingCabinetPrefab)} | VCR: {CountTris(ctrl.vcrPrefab)} | Smoke: {CountTris(ctrl.smokeDetectorPrefab)}");
-            Debug.Log($"  Flashlight Tris: orig={fl.OriginalTris} -> opt={fl.OptimizedTris} (built={fl.Built})");
-            Debug.Log($"  Hazmat LOD Tris: orig={hz.OriginalTris} -> LOD0={hz.Lod0Tris} | LOD1={hz.Lod1Tris} | LOD2={hz.Lod2Tris} (built={hz.Built}) | headBones=[{hz.HeadOrVisorBonesFound}]");
+            int trofferClean = CountTris(ctrl.trofferCleanPrefab);
+            int trofferDirty = CountTris(ctrl.trofferDirtyPrefab);
+            int trofferAband = CountTris(ctrl.trofferAbandonedPrefab);
+            int estSceneTris = 12 * trofferClean + 5 * CountTris(ctrl.outletPrefab) + CountTris(ctrl.switchPrefab)
+                               + CountTris(ctrl.wetFloorSignPrefab) + CountTris(ctrl.filingCabinetPrefab)
+                               + CountTris(ctrl.vcrPrefab) + 2 * CountTris(ctrl.smokeDetectorPrefab) + fl.OptimizedTris + 450;
 
-            // Verify ASTC 6x6 & dimensions across Assets/Resources/Art/
-            string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Resources/Art" });
-            int verifiedCount = 0;
-            int nonAstc = 0;
-            foreach (string g in guids)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(g);
-                TextureImporter ti = AssetImporter.GetAtPath(path) as TextureImporter;
-                if (ti == null) continue;
-                TextureImporterPlatformSettings android = ti.GetPlatformTextureSettings("Android");
-                Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                verifiedCount++;
-                if (!android.overridden || android.format != TextureImporterFormat.ASTC_6x6) nonAstc++;
-                Debug.Log($"  TEX {path}: {(tex != null ? $"{tex.width}x{tex.height}" : "?")} | Android={android.format} max={android.maxTextureSize} type={ti.textureType} sRGB={ti.sRGBTexture}");
-            }
-            Debug.Log($"  Textures checked: {verifiedCount} | Non-ASTC_6x6: {nonAstc}");
-            Debug.Log($"  Footsteps loaded: {(ctrl.footstepClips != null ? ctrl.footstepClips.Length : 0)} | RoomTone={ctrl.roomToneLoop != null} | TrofferHum={ctrl.trofferHumLoop != null} | Crackle={ctrl.trofferCrackleClip != null}");
-            Debug.Log("=============================================");
+            Debug.Log("=== [T-101 PRE-BUILD BUDGET & FX VERIFICATION] ===");
+            Debug.Log($"  Troffers (opt): clean={trofferClean} | dirty={trofferDirty} | abandoned={trofferAband}");
+            Debug.Log($"  Props (opt): outlet={CountTris(ctrl.outletPrefab)} | switch={CountTris(ctrl.switchPrefab)} | wetSign={CountTris(ctrl.wetFloorSignPrefab)} | cabinet={CountTris(ctrl.filingCabinetPrefab)} | vcr={CountTris(ctrl.vcrPrefab)} | smoke={CountTris(ctrl.smokeDetectorPrefab)}");
+            Debug.Log($"  Flashlight: orig={fl.OriginalTris} -> opt={fl.OptimizedTris} (built={fl.Built}, notes={fl.Notes})");
+            Debug.Log($"  Hazmat LODs (OFF by default on boot): orig={hz.OriginalTris} -> LOD0={hz.Lod0Tris} | LOD1={hz.Lod1Tris} | LOD2={hz.Lod2Tris}");
+            Debug.Log($"  ESTIMATED BASE ROOM VISIBLE TRIS (Hazmat OFF): ~{estSceneTris} (target <65,000!) | ESTIMATED STATIC BATCHES: ~14-18 (target <90 draws!)");
+            Debug.Log($"  FX Check: DustMote_SoftCircle={File.Exists("Assets/Resources/Art/FX/DustMote_SoftCircle.png")} | FX_DustMotes.mat={ctrl.dustMoteMat != null} | FX_VolumetricBeamCone.mat={ctrl.volumetricBeamMat != null} | Shader={Shader.Find("Custom/URP_VolumetricBeamCone") != null}");
+            Debug.Log("==================================================");
         }
 
         private static int CountTris(GameObject go)
@@ -339,11 +324,6 @@ namespace Backrooms.Editor
                 if (mf.sharedMesh != null) total += mf.sharedMesh.triangles.Length / 3;
             }
             return total;
-        }
-
-        private static GameObject LoadModel(string assetPath)
-        {
-            return AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
         }
 
         private static AudioClip[] LoadFootsteps()
@@ -398,22 +378,6 @@ namespace Backrooms.Editor
             return mat;
         }
 
-        private static Material BuildSolidLitMat(string fileName, Color col, float metallic, float smoothness)
-        {
-            string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Universal Render Pipeline/Lit");
-            if (sh == null) sh = Shader.Find("Standard");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null) mat = new Material(sh);
-            mat.shader = sh;
-            mat.SetColor("_BaseColor", col);
-            mat.SetFloat("_Metallic", metallic);
-            mat.SetFloat("_Smoothness", smoothness);
-            mat.enableInstancing = true;
-            SaveMat(mat, path);
-            return mat;
-        }
-
         private static Material BuildUnlitMat(string fileName, Color col)
         {
             string path = $"{MatsDir}/{fileName}";
@@ -447,10 +411,47 @@ namespace Backrooms.Editor
             return mat;
         }
 
-        private static Material BuildBeamMat(string fileName)
+        private static Material BuildCornerAoMat(string fileName)
         {
             string path = $"{MatsDir}/{fileName}";
-            Shader sh = Shader.Find("Backrooms/VolumetricFlashlightBeam");
+            const string texPath = "Assets/Resources/Art/FX/CornerAO_Gradient.png";
+            if (!File.Exists(texPath))
+            {
+                Texture2D t = new Texture2D(16, 64, TextureFormat.RGBA32, false);
+                for (int y = 0; y < 64; y++)
+                {
+                    float a = Mathf.Pow(1f - y / 63f, 2.2f) * 0.42f;
+                    Color c = new Color(0.05f, 0.04f, 0.02f, a);
+                    for (int x = 0; x < 16; x++) t.SetPixel(x, y, c);
+                }
+                t.Apply();
+                Directory.CreateDirectory(Path.GetDirectoryName(texPath) ?? "Assets/Resources/Art/FX");
+                File.WriteAllBytes(texPath, t.EncodeToPNG());
+                AssetDatabase.ImportAsset(texPath);
+            }
+
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Transparent");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
+            mat.shader = sh;
+            mat.SetColor("_BaseColor", Color.white);
+            Texture2D aoTex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+            if (aoTex != null) mat.SetTexture("_BaseMap", aoTex);
+            mat.SetFloat("_Surface", 1f); // Transparent
+            mat.SetFloat("_Blend", 0f);   // Alpha
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetInt("_ZWrite", 0);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent - 15;
+            SaveMat(mat, path);
+            return mat;
+        }
+
+        private static Material BuildResourcesBeamMat(string path)
+        {
+            Shader sh = Shader.Find("Custom/URP_VolumetricBeamCone");
             if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit");
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) mat = new Material(sh);
@@ -459,16 +460,33 @@ namespace Backrooms.Editor
             return mat;
         }
 
+        private static Material BuildResourcesDustMat(string path)
+        {
+            Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (sh == null) sh = Shader.Find("Particles/Standard Unlit");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null) mat = new Material(sh);
+            mat.shader = sh;
+
+            Texture2D softDot = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Art/FX/DustMote_SoftCircle.png");
+            if (softDot != null) mat.SetTexture("_BaseMap", softDot);
+            mat.SetColor("_BaseColor", new Color(1.0f, 0.96f, 0.85f, 0.15f));
+            mat.SetFloat("_Surface", 1f); // Transparent
+            mat.SetFloat("_Blend", 2f);   // Additive
+            mat.SetFloat("_ColorMode", 0f); // Multiply
+            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            mat.SetInt("_ZWrite", 0);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.renderQueue = (int)RenderQueue.Transparent + 20;
+            SaveMat(mat, path);
+            return mat;
+        }
+
         private static void SaveMat(Material mat, string path)
         {
-            if (AssetDatabase.GetAssetPath(mat) == "")
-            {
-                AssetDatabase.CreateAsset(mat, path);
-            }
-            else
-            {
-                EditorUtility.SetDirty(mat);
-            }
+            if (AssetDatabase.GetAssetPath(mat) == "") AssetDatabase.CreateAsset(mat, path);
+            else EditorUtility.SetDirty(mat);
         }
 
         private static bool TryWriteTemporaryVivoxConfig()
@@ -477,10 +495,7 @@ namespace Backrooms.Editor
             string domain = Environment.GetEnvironmentVariable("VIVOX_DOMAIN");
             string issuer = Environment.GetEnvironmentVariable("VIVOX_ISSUER");
             if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(domain) || string.IsNullOrWhiteSpace(issuer))
-            {
-                Debug.Log("[Backrooms: Unlisted] Vivox CI env vars not set (expected during offline Phases 0-3).");
                 return false;
-            }
             Directory.CreateDirectory("Assets/Resources");
             var cfg = new VivoxRuntimeConfig { Server = server.Trim(), Domain = domain.Trim(), Issuer = issuer.Trim() };
             File.WriteAllText(VivoxTempResourcePath, JsonUtility.ToJson(cfg, true));

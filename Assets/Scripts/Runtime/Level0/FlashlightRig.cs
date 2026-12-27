@@ -4,28 +4,31 @@ using UnityEngine;
 namespace Backrooms.Runtime.Level0
 {
     /// <summary>
-    /// Modern-industrial handheld tactical flashlight rig attached to the player camera:
-    /// - Loads real optimized GLB/prefab (normalized +Z forward), falls back honestly if absent.
-    /// - 1024px soft-shadow SpotLight (~4800K warm-white LED/halogen) with 512x512 multi-ring
-    ///   optical reflector cookie (hotspot + dark transition ring + spill + bezel imperfections).
-    /// - Analytical Fresnel volumetric cone (~0.4 ms) + lightweight dust-mote ParticleSystem.
-    /// - Wrist-lag inertia, toggle recoil dip + LED ramp, and raycast wall-proximity pullback.
+    /// Phase 1.1 / T-101 Tactical Flashlight Rig:
+    /// - Uses decimated TacticalFlashlight_Opt prefab (~3,000 tris, +Y lens -> +Z forward).
+    /// - Warm-white 4800K (#FFF3DC) SpotLight (Range 22m, Inner 18 deg, Outer 46 deg,
+    ///   Intensity 4.2, soft shadow resolution from active URP Quality preset, 512px optical cookie).
+    /// - Explicit Resources materials FX_VolumetricBeamCone (Custom/URP_VolumetricBeamCone)
+    ///   and FX_DustMotes (soft 64x64 Gaussian circle, additive, zero white squares!).
+    /// - Tighter lower-right grip, wrist lag inertia, recoil dip, raycast wall pullback.
     /// </summary>
     public sealed class FlashlightRig : MonoBehaviour
     {
         public event Action<float> OnExposureShiftTarget;
 
-        [Header("Assigned by HeadlessAndroidBuilder or Loaded at Boot")]
+        [Header("Assigned by HeadlessAndroidBuilder or Loaded from Resources")]
         public GameObject flashlightPrefab;
         public Material flashlightMaterialOverride;
         public Material volumetricBeamMaterial;
+        public Material dustMoteMaterial;
         public AudioClip toggleClickClip;
 
         [Header("Behavior Tuning")]
-        public Vector3 hipLocalOffset = new Vector3(0.24f, -0.22f, 0.38f);
+        public Vector3 hipLocalOffset = new Vector3(0.17f, -0.17f, 0.34f);
+        public Vector3 hipLocalEuler = new Vector3(0f, -2.5f, 0f);
         public float followPosSpeed = 12f;
         public float followRotSpeed = 10f;
-        public float wallPullbackDistance = 0.55f;
+        public float wallPullbackDistance = 0.50f;
         public LayerMask wallMask = ~0;
 
         public bool IsOn { get; private set; } = true;
@@ -44,7 +47,7 @@ namespace Backrooms.Runtime.Level0
         private Vector3 _targetOffset;
         private float _recoilDip;
         private float _ledRamp = 1f;
-        private const float MaxIntensity = 4.6f;
+        private const float MaxIntensity = 4.2f;
         private float _pullback;
 
         private static Texture2D _opticalCookie;
@@ -59,81 +62,83 @@ namespace Backrooms.Runtime.Level0
             _swayPivot = new GameObject("FlashlightWristPivot").transform;
             _swayPivot.SetParent(cameraTransform, false);
             _swayPivot.localPosition = hipLocalOffset;
+            _swayPivot.localRotation = Quaternion.Euler(hipLocalEuler);
             _lagWorldRot = cameraTransform.rotation;
 
-            // Load GLB/prefab if not wired in Inspector
             if (flashlightPrefab == null)
             {
-                flashlightPrefab = Resources.Load<GameObject>("Models/Player/Flashlight/TacticalFlashlight");
+                flashlightPrefab = Resources.Load<GameObject>("Prefabs/Player/TacticalFlashlight_Opt");
             }
 
             float lensLocalZ = 0.095f;
-            if (flashlightPrefab != null)
+            if (flashlightPrefab != null && flashlightPrefab.GetComponentsInChildren<MeshFilter>(true).Length > 0)
             {
                 GameObject model = Instantiate(flashlightPrefab, _swayPivot, false);
                 model.name = "TacticalFlashlightModel";
-                model.layer = 0;
                 lensLocalZ = NormalizeFlashlightModel(model);
                 DisableColliders(model);
-                if (flashlightMaterialOverride != null)
+                foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
                 {
-                    foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
-                    {
-                        r.sharedMaterial = flashlightMaterialOverride;
-                    }
+                    if (flashlightMaterialOverride != null) r.sharedMaterial = flashlightMaterialOverride;
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
             }
             else
             {
-                // Honest dev fallback cylinder if model missing
+                // Honest sleek anodized dev cylinder fallback if GLB ever reports 0 meshes
                 GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                body.name = "TorchFallbackBody";
                 body.transform.SetParent(_swayPivot, false);
                 body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-                body.transform.localScale = new Vector3(0.036f, 0.09f, 0.036f);
+                body.transform.localScale = new Vector3(0.036f, 0.095f, 0.036f);
                 Destroy(body.GetComponent<Collider>());
-                lensLocalZ = 0.092f;
+                Renderer br = body.GetComponent<Renderer>();
+                if (flashlightMaterialOverride != null) br.sharedMaterial = flashlightMaterialOverride;
+                br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lensLocalZ = 0.095f;
             }
 
-            // Emissive lens disc sitting cleanly at front bezel (+Z)
+            // Emissive lens disc cleanly seated at front bezel (+Z)
             GameObject lensObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             lensObj.name = "TorchLensDisc";
             Destroy(lensObj.GetComponent<Collider>());
             lensObj.transform.SetParent(_swayPivot, false);
             lensObj.transform.localPosition = new Vector3(0f, 0f, lensLocalZ + 0.002f);
             lensObj.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            lensObj.transform.localScale = new Vector3(0.030f, 0.002f, 0.030f);
+            lensObj.transform.localScale = new Vector3(0.032f, 0.002f, 0.032f);
             _lensRenderer = lensObj.GetComponent<Renderer>();
-            Shader litShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader litShader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (litShader == null) litShader = Shader.Find("Unlit/Color");
             _lensMat = new Material(litShader);
             _lensMat.SetColor("_BaseColor", new Color(1.0f, 0.96f, 0.88f));
             _lensRenderer.sharedMaterial = _lensMat;
             _lensRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            // Primary shadow-casting SpotLight (~4800K warm-white tactical LED/halogen)
+            // Primary Shadow-Casting SpotLight (4800K warm-white LED/halogen)
             GameObject lightGo = new GameObject("TacticalSpotLight");
             lightGo.transform.SetParent(_swayPivot, false);
-            lightGo.transform.localPosition = new Vector3(0f, 0f, lensLocalZ + 0.01f);
+            lightGo.transform.localPosition = new Vector3(0f, 0f, lensLocalZ + 0.015f);
             lightGo.transform.localRotation = Quaternion.identity;
 
             _spotLight = lightGo.AddComponent<Light>();
             _spotLight.type = LightType.Spot;
-            _spotLight.color = new Color(1.0f, 0.93f, 0.81f); // ~4800K
+            _spotLight.color = new Color(1.0f, 0.953f, 0.863f); // #FFF3DC ~4800K
             _spotLight.intensity = MaxIntensity;
-            _spotLight.range = 24f;
-            _spotLight.innerSpotAngle = 22f;
-            _spotLight.spotAngle = 56f;
+            _spotLight.range = 22f;
+            _spotLight.innerSpotAngle = 18f;
+            _spotLight.spotAngle = 46f;
             _spotLight.renderMode = LightRenderMode.ForcePixel;
             _spotLight.shadows = LightShadows.Soft;
             _spotLight.shadowResolution = UnityEngine.Rendering.LightShadowResolution.FromQualitySettings;
             _spotLight.shadowBias = 0.02f;
-            _spotLight.shadowNormalBias = 0.25f;
-            _spotLight.shadowNearPlane = 0.12f;
+            _spotLight.shadowNormalBias = 0.28f;
+            _spotLight.shadowNearPlane = 0.14f;
             _spotLight.cookie = GetOrCreateOpticalCookie();
 
             // Analytical ~0.4 ms Fresnel-faded 3D volumetric cone mesh
-            _volumetricCone = CreateVolumetricCone(lightGo.transform, 11.5f, 0.026f, 4.9f);
+            _volumetricCone = CreateVolumetricCone(lightGo.transform, 10.5f, 0.028f, 4.1f);
 
-            // Lightweight floating dust motes inside the beam cone (~48 sprites max)
+            // Soft Gaussian circular dust motes confined inside cone (NO white squares!)
             _dustMotes = CreateDustMotes(lightGo.transform);
 
             if (toggleClickClip != null)
@@ -141,7 +146,7 @@ namespace Backrooms.Runtime.Level0
                 _clickAudio = gameObject.AddComponent<AudioSource>();
                 _clickAudio.spatialBlend = 0f;
                 _clickAudio.playOnAwake = false;
-                _clickAudio.volume = 0.55f;
+                _clickAudio.volume = 0.50f;
             }
 
             ApplyActiveState(immediate: true);
@@ -156,8 +161,7 @@ namespace Backrooms.Runtime.Level0
                 _clickAudio.pitch = UnityEngine.Random.Range(0.95f, 1.05f);
                 _clickAudio.PlayOneShot(toggleClickClip);
             }
-            // Subtle exposure compensation when killing/firing torch inside dark corridors
-            OnExposureShiftTarget?.Invoke(IsOn ? 0.02f : 0.34f);
+            OnExposureShiftTarget?.Invoke(IsOn ? 0.0f : 0.28f);
             ApplyActiveState(immediate: false);
         }
 
@@ -167,8 +171,9 @@ namespace Backrooms.Runtime.Level0
             if (_volumetricCone != null) _volumetricCone.SetActive(IsOn && BeamEnabled);
             if (_dustMotes != null)
             {
-                if (IsOn && BeamEnabled) _dustMotes.Play();
-                else _dustMotes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                var em = _dustMotes.emission;
+                em.enabled = IsOn && BeamEnabled;
+                if (!em.enabled) _dustMotes.Clear();
             }
         }
 
@@ -176,32 +181,29 @@ namespace Backrooms.Runtime.Level0
         {
             if (_swayPivot == null || _cameraTf == null) return;
 
-            // Smoothly lag rotation behind camera head turn like a real wrist holding a torch
             _lagWorldRot = Quaternion.Slerp(_lagWorldRot, _cameraTf.rotation, 1f - Mathf.Exp(-followRotSpeed * dt));
             Quaternion localLag = Quaternion.Inverse(_cameraTf.rotation) * _lagWorldRot;
 
-            // Wall proximity pullback raycast so torch & spotlight never clip through drywall
             float desiredPull = 0f;
             if (Physics.SphereCast(_cameraTf.position, 0.09f, _cameraTf.forward, out RaycastHit hit, wallPullbackDistance, wallMask, QueryTriggerInteraction.Ignore))
             {
                 if (!hit.collider.transform.IsChildOf(_cameraTf.root))
                 {
-                    desiredPull = Mathf.Clamp01(1f - (hit.distance / wallPullbackDistance)) * 0.28f;
+                    desiredPull = Mathf.Clamp01(1f - (hit.distance / wallPullbackDistance)) * 0.24f;
                 }
             }
             _pullback = Mathf.Lerp(_pullback, desiredPull, 1f - Mathf.Exp(-14f * dt));
 
             _recoilDip = Mathf.MoveTowards(_recoilDip, 0f, dt * 6.5f);
             Vector3 desiredOffset = hipLocalOffset + new Vector3(
-                swayBobOffset.x - _pullback * 0.22f,
-                swayBobOffset.y - _recoilDip * 0.028f,
+                swayBobOffset.x - _pullback * 0.16f,
+                swayBobOffset.y - _recoilDip * 0.025f,
                 -_pullback);
             _targetOffset = Vector3.Lerp(_targetOffset == Vector3.zero ? desiredOffset : _targetOffset, desiredOffset, 1f - Mathf.Exp(-followPosSpeed * dt));
 
             _swayPivot.localPosition = _targetOffset;
-            _swayPivot.localRotation = localLag * Quaternion.Euler(_recoilDip * 5.5f, -_pullback * 10f, 0f);
+            _swayPivot.localRotation = Quaternion.Euler(hipLocalEuler) * localLag * Quaternion.Euler(_recoilDip * 4.5f, -_pullback * 7f, 0f);
 
-            // Fast LED ramp on toggle
             float targetRamp = IsOn ? 1f : 0f;
             _ledRamp = Mathf.Lerp(_ledRamp, targetRamp, 1f - Mathf.Exp(-24f * dt));
             if (_spotLight != null)
@@ -216,21 +218,18 @@ namespace Backrooms.Runtime.Level0
             if (immediate) _ledRamp = IsOn ? 1f : 0f;
             if (_lensMat != null)
             {
-                _lensMat.SetColor("_BaseColor", IsOn ? new Color(1.0f, 0.96f, 0.88f) : new Color(0.14f, 0.14f, 0.15f));
+                _lensMat.SetColor("_BaseColor", IsOn ? new Color(1.0f, 0.96f, 0.88f) : new Color(0.12f, 0.12f, 0.13f));
             }
             if (_volumetricCone != null) _volumetricCone.SetActive(IsOn && BeamEnabled);
             if (_dustMotes != null)
             {
-                if (IsOn && BeamEnabled) _dustMotes.Play();
+                var em = _dustMotes.emission;
+                em.enabled = IsOn && BeamEnabled;
+                if (em.enabled) _dustMotes.Play();
                 else _dustMotes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
         }
 
-        /// <summary>
-        /// Normalizes imported flashlight geometry so +Y glass lens aligns cleanly with +Z,
-        /// centered around pivot at ~0.19m handheld industrial torch length.
-        /// (Verified from 02_Tactical_Flashlight.glb: tail cap y=-0.006, lens glass y=0.245.)
-        /// </summary>
         private static float NormalizeFlashlightModel(GameObject model)
         {
             Transform parent = model.transform.parent;
@@ -242,19 +241,13 @@ namespace Backrooms.Runtime.Level0
             Vector3 size = localB.size;
             if (size.sqrMagnitude < 0.00001f) return 0.095f;
 
-            // If pre-normalized prefab already points along +Z, keep identity; else rotate +Y -> +Z.
             float maxAxis = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
             if (size.y >= size.x && size.y >= size.z)
-            {
                 model.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            }
             else if (size.x >= size.y && size.x >= size.z)
-            {
                 model.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
-            }
 
-            float targetLength = 0.19f;
-            float scale = targetLength / maxAxis;
+            float scale = 0.19f / maxAxis;
             model.transform.localScale = Vector3.one * scale;
 
             Bounds rotatedLocal = CalculateBoundsInSpace(model, parent);
@@ -280,15 +273,8 @@ namespace Backrooms.Runtime.Level0
                 {
                     Vector3 wc = new Vector3(c.x + e.x * sx, c.y + e.y * sy, c.z + e.z * sz);
                     Vector3 lc = space != null ? space.InverseTransformPoint(wc) : wc;
-                    if (!init)
-                    {
-                        b = new Bounds(lc, Vector3.zero);
-                        init = true;
-                    }
-                    else
-                    {
-                        b.Encapsulate(lc);
-                    }
+                    if (!init) { b = new Bounds(lc, Vector3.zero); init = true; }
+                    else b.Encapsulate(lc);
                 }
             }
             return b;
@@ -296,16 +282,13 @@ namespace Backrooms.Runtime.Level0
 
         private static void DisableColliders(GameObject root)
         {
-            foreach (Collider c in root.GetComponentsInChildren<Collider>(true))
-            {
-                Destroy(c);
-            }
+            foreach (Collider c in root.GetComponentsInChildren<Collider>(true)) Destroy(c);
         }
 
         private GameObject CreateVolumetricCone(Transform parent, float length, float startRadius, float endRadius)
         {
-            const int segs = 20;
-            const int rings = 6;
+            const int segs = 18;
+            const int rings = 5;
             Mesh mesh = new Mesh { name = "VolumetricBeamCone" };
 
             Vector3[] verts = new Vector3[(rings + 1) * (segs + 1)];
@@ -342,12 +325,8 @@ namespace Backrooms.Runtime.Level0
                     int b = a + 1;
                     int c = a + stride;
                     int d = c + 1;
-                    tris[ti++] = a;
-                    tris[ti++] = c;
-                    tris[ti++] = b;
-                    tris[ti++] = b;
-                    tris[ti++] = c;
-                    tris[ti++] = d;
+                    tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
+                    tris[ti++] = b; tris[ti++] = c; tris[ti++] = d;
                 }
             }
 
@@ -359,18 +338,17 @@ namespace Backrooms.Runtime.Level0
 
             GameObject go = new GameObject("VolumetricBeamCone");
             go.transform.SetParent(parent, false);
-            MeshFilter mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
             MeshRenderer mr = go.AddComponent<MeshRenderer>();
-            if (volumetricBeamMaterial != null)
+
+            Material mat = volumetricBeamMaterial;
+            if (mat == null) mat = Resources.Load<Material>("Materials/FX_VolumetricBeamCone");
+            if (mat == null)
             {
-                mr.sharedMaterial = volumetricBeamMaterial;
+                Shader sh = Shader.Find("Custom/URP_VolumetricBeamCone");
+                if (sh != null) mat = new Material(sh);
             }
-            else
-            {
-                Shader sh = Shader.Find("Backrooms/VolumetricFlashlightBeam");
-                if (sh != null) mr.sharedMaterial = new Material(sh);
-            }
+            if (mat != null) mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             mr.receiveShadows = false;
             return go;
@@ -380,55 +358,55 @@ namespace Backrooms.Runtime.Level0
         {
             GameObject go = new GameObject("BeamDustMotes");
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = new Vector3(0f, 0f, 0.45f);
+            // Offset 0.85m ahead of lens so motes NEVER pop huge near the camera plane
+            go.transform.localPosition = new Vector3(0f, 0f, 0.85f);
 
             ParticleSystem ps = go.AddComponent<ParticleSystem>();
             var main = ps.main;
             main.loop = true;
-            main.maxParticles = 52;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(2.2f, 4.4f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.02f, 0.08f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.008f, 0.022f);
-            main.startColor = new Color(1.0f, 0.96f, 0.85f, 0.24f);
+            main.maxParticles = 35;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(2.2f, 4.0f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.03f, 0.08f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.006f, 0.016f);
+            main.startColor = new Color(1.0f, 0.96f, 0.85f, 0.85f); // alpha modulated by FX_DustMotes.mat
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.gravityModifier = -0.003f;
+            main.gravityModifier = -0.002f;
 
             var emission = ps.emission;
-            emission.rateOverTime = 14f;
+            emission.rateOverTime = 10f;
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 20f;
-            shape.radius = 0.08f;
-            shape.length = 4.6f;
+            shape.angle = 17f;
+            shape.radius = 0.09f;
+            shape.length = 4.2f;
 
             var colOverLife = ps.colorOverLifetime;
             colOverLife.enabled = true;
             Gradient grad = new Gradient();
             grad.SetKeys(
                 new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.8f, 0.25f), new GradientAlphaKey(0.8f, 0.75f), new GradientAlphaKey(0f, 1f) });
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.25f), new GradientAlphaKey(1f, 0.72f), new GradientAlphaKey(0f, 1f) });
             colOverLife.color = grad;
 
             ParticleSystemRenderer psr = go.GetComponent<ParticleSystemRenderer>();
-            Shader ptShader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
-            Material mat = new Material(ptShader);
-            mat.SetColor("_BaseColor", new Color(1f, 0.97f, 0.88f, 0.35f));
-            mat.SetFloat("_Surface", 1f); // Transparent
-            mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            mat.SetInt("_ZWrite", 0);
-            psr.sharedMaterial = mat;
+            Material mat = dustMoteMaterial;
+            if (mat == null) mat = Resources.Load<Material>("Materials/FX_DustMotes");
+            if (mat != null)
+            {
+                psr.sharedMaterial = mat;
+            }
+            else
+            {
+                // Last-resort safe disable rather than ever showing white squares!
+                Debug.LogWarning("[FlashlightRig] FX_DustMotes material missing; disabling dust particle renderer.");
+                psr.enabled = false;
+            }
             psr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             psr.receiveShadows = false;
             return ps;
         }
 
-        /// <summary>
-        /// Explicitly allowed 512x512 multi-ring optical flashlight Light Cookie:
-        /// bright center hotspot + faint dark reflector transition + smooth outer spill
-        /// + subtle lens bezel micro-imperfections.
-        /// </summary>
         public static Texture2D GetOrCreateOpticalCookie()
         {
             if (_opticalCookie != null) return _opticalCookie;
@@ -453,16 +431,12 @@ namespace Backrooms.Runtime.Level0
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
                     float ang = Mathf.Atan2(dy, dx);
 
-                    // Bright focused center hotspot
-                    float hotspot = Mathf.Exp(-r * r * 14.0f) * 1.0f;
-                    // Faint dark reflector transition ring (~0.30..0.44)
-                    float darkRing = 1.0f - 0.22f * Mathf.Exp(-Mathf.Pow((r - 0.36f) / 0.085f, 2f));
-                    // Secondary soft outer corona / spill
-                    float spill = Mathf.SmoothStep(1.0f, 0.25f, r) * 0.52f;
-                    // Subtle optical reflector bezel irregularity (tiny radial ripple)
-                    float bezelRip = 1.0f + 0.035f * Mathf.Sin(ang * 9.0f + r * 6.0f) * Mathf.SmoothStep(0.3f, 0.8f, r);
-                    // Crisp soft outer lens vignette cutoff
-                    float cutoff = Mathf.SmoothStep(1.0f, 0.84f, r);
+                    // Crisp focused halogen hotspot + subtle dark reflector transition + smooth outer spill
+                    float hotspot = Mathf.Exp(-r * r * 16.5f) * 1.0f;
+                    float darkRing = 1.0f - 0.28f * Mathf.Exp(-Mathf.Pow((r - 0.34f) / 0.08f, 2f));
+                    float spill = Mathf.SmoothStep(1.0f, 0.20f, r) * 0.48f;
+                    float bezelRip = 1.0f + 0.03f * Mathf.Sin(ang * 9.0f + r * 6.0f) * Mathf.SmoothStep(0.32f, 0.80f, r);
+                    float cutoff = Mathf.SmoothStep(1.0f, 0.85f, r);
 
                     float val = Mathf.Clamp01((hotspot + spill) * darkRing * bezelRip * cutoff);
                     byte b = (byte)Mathf.RoundToInt(val * 255f);

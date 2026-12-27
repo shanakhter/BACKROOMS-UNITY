@@ -27,14 +27,14 @@ namespace Backrooms.Runtime.Level0
         public event Action<bool> OnDecalsToggled;
         public event Action<bool> OnHazmatPreviewToggled;
 
-        public bool ShowDiagnostics;
+        public bool ShowDiagnostics = false;
         public bool ShowChrome = true;
         public int CurrentPresetIndex;
         public bool BeamEnabled = true;
-        public bool SsaoEnabled = true;
+        public bool SsaoEnabled = false;
         public bool DecalsEnabled = true;
         public bool TorchIsOn = true;
-        public bool HazmatVisible = true;
+        public bool HazmatVisible = false;
         public float CurrentRenderScale = 0.85f;
         public int StaticRoomTris;
 
@@ -115,8 +115,8 @@ namespace Backrooms.Runtime.Level0
             float topY = (Screen.height - safe.yMax) + 14f * _uiScale;
             float bottomY = (Screen.height - safe.yMin) - 18f * _uiScale;
 
-            _statsBtn = new Rect(leftX, topY, 134f * _uiScale, 44f * _uiScale);
-            _hudToggleBtn = new Rect(rightX - 110f * _uiScale, topY, 110f * _uiScale, 44f * _uiScale);
+            _statsBtn = new Rect(leftX, topY, 108f * _uiScale, 38f * _uiScale);
+            _hudToggleBtn = new Rect(rightX - 96f * _uiScale, topY, 96f * _uiScale, 38f * _uiScale);
 
             float bw = 114f * _uiScale;
             float bh = 54f * _uiScale;

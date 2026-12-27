@@ -88,10 +88,10 @@ namespace Backrooms.Editor
                 }
                 stats.OriginalTris = origTotalTris;
 
-                // Target ratios relative to original mesh count so total character hits ~20k / 9k / 3.5k tris
-                float q0 = origTotalTris > 0 ? Mathf.Clamp(20000f / origTotalTris, 0.25f, 1.0f) : 0.40f;
-                float q1 = origTotalTris > 0 ? Mathf.Clamp(9000f / origTotalTris, 0.10f, 0.65f) : 0.18f;
-                float q2 = origTotalTris > 0 ? Mathf.Clamp(3500f / origTotalTris, 0.04f, 0.35f) : 0.07f;
+                // Target tighter mobile budgets (~18k LOD0, ~8k LOD1, ~3.5k LOD2)
+                float q0 = origTotalTris > 0 ? Mathf.Clamp(18000f / origTotalTris, 0.22f, 1.0f) : 0.34f;
+                float q1 = origTotalTris > 0 ? Mathf.Clamp(8000f / origTotalTris, 0.08f, 0.55f) : 0.15f;
+                float q2 = origTotalTris > 0 ? Mathf.Clamp(3500f / origTotalTris, 0.02f, 0.25f) : 0.065f;
 
                 List<Renderer> lod0R = new List<Renderer>();
                 List<Renderer> lod1R = new List<Renderer>();
