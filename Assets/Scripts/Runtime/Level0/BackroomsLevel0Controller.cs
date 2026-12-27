@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using Material = UnityEngine.Material;
+using Matrix4x4 = UnityEngine.Matrix4x4;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
 
@@ -354,8 +355,6 @@ namespace Backrooms.Runtime.Level0
                 (-9.5f, -11.5f, 2, false), // Dead dark SW corner (needs torch!)
             };
 
-            List<CombineEntry> litDiffuserBatch = new List<CombineEntry>();
-
             for (int i = 0; i < placements.Length; i++)
             {
                 var p = placements[i];
@@ -437,7 +436,7 @@ namespace Backrooms.Runtime.Level0
                     {
                         GameObject audGo = new GameObject($"TrofferHum3D_{i}");
                         audGo.transform.SetParent(lightRoot, false);
-                        audGo.transform.position = new Vector3(p.x, CeilingY - 0.15f, p.z);
+                        audGo.transform.position = new Vector3(gx, CeilingY - 0.15f, gz);
 
                         AudioSource hs = audGo.AddComponent<AudioSource>();
                         hs.clip = trofferHumLoop;
@@ -472,7 +471,7 @@ namespace Backrooms.Runtime.Level0
                     {
                         GameObject crGo = new GameObject($"TrofferCrackle3D_{i}");
                         crGo.transform.SetParent(lightRoot, false);
-                        crGo.transform.position = new Vector3(p.x, CeilingY - 0.15f, p.z);
+                        crGo.transform.position = new Vector3(gx, CeilingY - 0.15f, gz);
                         AudioSource cs = crGo.AddComponent<AudioSource>();
                         cs.clip = trofferCrackleClip;
                         cs.spatialBlend = 1.0f;
@@ -532,12 +531,13 @@ namespace Backrooms.Runtime.Level0
             AddDecalQuad(decalRoot, "FloorStain_FlickerNE", new Vector3(9.0f, 0.005f, 9.6f), Quaternion.Euler(90f, 120f, 0f), new Vector3(2.4f, 1.8f, 1f), leakWallSeepMat);
 
             // Soft 0.1ms wall-to-floor AO darkening strips along perimeter (replaces full-screen SSAO on Balanced!)
+            // Dark gradient edge (v=0) is oriented snug against each wall fading cleanly out onto the carpet.
             if (cornerAoMat != null)
             {
-                AddCornerAoStrip(decalRoot, new Vector3(0f, 0.003f, HalfSize - 0.18f), Quaternion.Euler(90f, 0f, 0f), new Vector3(RoomSize, 0.40f, 1f));
-                AddCornerAoStrip(decalRoot, new Vector3(0f, 0.003f, -HalfSize + 0.18f), Quaternion.Euler(90f, 180f, 0f), new Vector3(RoomSize, 0.40f, 1f));
-                AddCornerAoStrip(decalRoot, new Vector3(HalfSize - 0.18f, 0.003f, 0f), Quaternion.Euler(90f, 90f, 0f), new Vector3(RoomSize, 0.40f, 1f));
-                AddCornerAoStrip(decalRoot, new Vector3(-HalfSize + 0.18f, 0.003f, 0f), Quaternion.Euler(90f, -90f, 0f), new Vector3(RoomSize, 0.40f, 1f));
+                AddCornerAoStrip(decalRoot, new Vector3(0f, 0.003f, HalfSize - 0.20f), Quaternion.Euler(90f, 180f, 0f), new Vector3(RoomSize, 0.40f, 1f));
+                AddCornerAoStrip(decalRoot, new Vector3(0f, 0.003f, -HalfSize + 0.20f), Quaternion.Euler(90f, 0f, 0f), new Vector3(RoomSize, 0.40f, 1f));
+                AddCornerAoStrip(decalRoot, new Vector3(HalfSize - 0.20f, 0.003f, 0f), Quaternion.Euler(90f, -90f, 0f), new Vector3(RoomSize, 0.40f, 1f));
+                AddCornerAoStrip(decalRoot, new Vector3(-HalfSize + 0.20f, 0.003f, 0f), Quaternion.Euler(90f, 90f, 0f), new Vector3(RoomSize, 0.40f, 1f));
             }
         }
 

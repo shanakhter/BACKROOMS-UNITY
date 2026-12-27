@@ -108,7 +108,7 @@ Shader "Custom/URP_VolumetricBeamCone"
                 half haze = lerp(1.0h, 0.78h + 0.44h * n, _NoiseStrength);
 
                 half alpha = saturate(_Color.a * edgeFade * nearFade * distFade * haze);
-                return half4(_Color.rgb * alpha * 1.85h, alpha);
+                return half4(_Color.rgb * 1.45h, alpha);
             }
             ENDHLSL
         }
