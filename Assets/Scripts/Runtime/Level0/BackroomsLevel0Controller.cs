@@ -81,7 +81,7 @@ namespace Backrooms.Runtime.Level0
 
         private const float RoomSize = 28f;
         private const float HalfSize = 14f;
-        private const float CeilingY = 2.85f;
+        private const float CeilingY = 3.3f;
         private const float StandEyeY = 1.72f;
         private const float CrouchEyeY = 1.05f;
         private const float BaseboardH = 0.12f;
@@ -114,6 +114,10 @@ namespace Backrooms.Runtime.Level0
         private float _currentEyeY = StandEyeY;
         private float _strideAccum;
         private float _bobPhase;
+        private float _viewYaw, _viewPitch;
+        private bool _viewReady;
+        private Vector2 _head, _headVel;
+        private float _stepAmp = 1f, _stepSide = 1f;
         private float _strafeRoll;
         private float _breatheTime;
         private float _occlusionTick;
@@ -188,14 +192,14 @@ namespace Backrooms.Runtime.Level0
         {
             // High-contrast Liminality mood: ~35% Trilight ambient so pools of light & dark shadows pop!
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.231f, 0.204f, 0.125f);     // #3B3420
-            RenderSettings.ambientEquatorColor = new Color(0.157f, 0.137f, 0.082f); // #282315
-            RenderSettings.ambientGroundColor = new Color(0.078f, 0.067f, 0.039f);  // #14110A
+            RenderSettings.ambientSkyColor = new Color(0.56f, 0.55f, 0.52f);
+            RenderSettings.ambientEquatorColor = new Color(0.50f, 0.46f, 0.30f);
+            RenderSettings.ambientGroundColor = new Color(0.26f, 0.23f, 0.18f);
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.102f, 0.086f, 0.043f); // #1A160B moody haze
-            RenderSettings.fogDensity = 0.040f;
+            RenderSettings.fogColor = new Color(0.09f, 0.085f, 0.07f);
+            RenderSettings.fogDensity = 0.022f;
         }
 
         private void EnsureSteamAudioManager()
@@ -242,6 +246,11 @@ namespace Backrooms.Runtime.Level0
             AttachSteamAudioGeom(floor, acousticCarpetMat);
 
             // 2) Perimeter walls (Yasu Wallpaper 01 & 06 alt, ~1.8m repeat) + 0.12m cove baseboards + soft CornerAO strips
+            // Brighter yellow walls: one tinted copy each (keeps batching, leaves the assets untouched).
+            var wallTint = new Color(1.35f, 1.25f, 0.72f);
+            if (wallpaperMainMat != null) { wallpaperMainMat = new Material(wallpaperMainMat); wallpaperMainMat.SetColor("_BaseColor", wallTint); }
+            if (wallpaperAltMat != null) { wallpaperAltMat = new Material(wallpaperAltMat); wallpaperAltMat.SetColor("_BaseColor", wallTint); }
+
             CreateWallWithBaseboard(root.transform, "Wall_North", new Vector3(0f, CeilingY * 0.5f, HalfSize + 0.2f), new Vector3(RoomSize + 0.8f, CeilingY, 0.4f), wallpaperMainMat);
             CreateWallWithBaseboard(root.transform, "Wall_South", new Vector3(0f, CeilingY * 0.5f, -HalfSize - 0.2f), new Vector3(RoomSize + 0.8f, CeilingY, 0.4f), wallpaperMainMat);
             CreateWallWithBaseboard(root.transform, "Wall_East", new Vector3(HalfSize + 0.2f, CeilingY * 0.5f, 0f), new Vector3(0.4f, CeilingY, RoomSize), wallpaperAltMat);
@@ -414,8 +423,8 @@ namespace Backrooms.Runtime.Level0
                     lg.transform.position = new Vector3(gx, CeilingY - 0.32f, gz);
                     fill = lg.AddComponent<Light>();
                     fill.type = LightType.Point;
-                    fill.color = new Color(1.0f, 0.941f, 0.784f); // #FFF0C8 4000K pool
-                    fill.intensity = p.state == 1 ? 2.1f : 2.5f;
+                    fill.color = new Color(0.96f, 0.98f, 1.0f); // cool white office tube
+                    fill.intensity = p.state == 1 ? 2.6f : 3.1f;
                     fill.range = 10.5f;
                     fill.shadows = LightShadows.None;
                     _fillLights.Add(fill);
@@ -734,7 +743,12 @@ namespace Backrooms.Runtime.Level0
 
             _yaw += cmd.LookDelta.x;
             _pitch = Mathf.Clamp(_pitch - cmd.LookDelta.y, -78f, 78f);
-            _playerTf.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            // Camcorder weight: the view trails the thumb slightly and settles softly.
+            if (!_viewReady) { _viewYaw = _yaw; _viewPitch = _pitch; _viewReady = true; }
+            float follow = 1f - Mathf.Exp(-14f * Time.deltaTime);
+            _viewYaw = Mathf.Lerp(_viewYaw, _yaw, follow);
+            _viewPitch = Mathf.Lerp(_viewPitch, _pitch, follow);
+            _playerTf.rotation = Quaternion.Euler(0f, _viewYaw, 0f);
 
             float targetEyeY = cmd.CrouchHeld ? CrouchEyeY : StandEyeY;
             _currentEyeY = Mathf.Lerp(_currentEyeY, targetEyeY, 1f - Mathf.Exp(-10f * dt));
@@ -744,7 +758,7 @@ namespace Backrooms.Runtime.Level0
             float maxSpeed = cmd.CrouchHeld ? 1.75f : (cmd.SprintHeld ? 4.8f : 3.05f);
             Vector3 desiredDir = _playerTf.right * cmd.MoveAxes.x + _playerTf.forward * cmd.MoveAxes.y;
             Vector3 desiredVel = Vector3.ClampMagnitude(desiredDir, 1f) * maxSpeed;
-            float accel = desiredVel.sqrMagnitude > 0.01f ? 9.5f : 7.5f;
+            float accel = desiredVel.sqrMagnitude > 0.01f ? 5f : 4f;
             _horizontalVel = Vector3.Lerp(_horizontalVel, desiredVel, 1f - Mathf.Exp(-accel * dt));
 
             if (_controller.isGrounded && _verticalVel < 0f) _verticalVel = -2f;
@@ -755,30 +769,43 @@ namespace Backrooms.Runtime.Level0
             _breatheTime += dt;
             Vector2 swayOffset = Vector2.zero;
 
+            Vector2 headTarget = Vector2.zero;
             if (_controller.isGrounded && speed > 0.15f)
             {
-                float strideFreq = cmd.CrouchHeld ? 1.4f : (cmd.SprintHeld ? 2.65f : 1.95f);
-                _bobPhase += dt * strideFreq * Mathf.PI * 2f;
-                float bobAmp = cmd.CrouchHeld ? 0.022f : (cmd.SprintHeld ? 0.056f : 0.036f);
-                swayOffset.x = Mathf.Sin(_bobPhase * 0.5f) * bobAmp * 0.9f;
-                swayOffset.y = Mathf.Abs(Mathf.Sin(_bobPhase)) * bobAmp;
-
-                float strideLen = cmd.CrouchHeld ? 1.25f : (cmd.SprintHeld ? 1.95f : 1.55f);
-                _strideAccum += speed * dt;
-                if (_strideAccum >= strideLen)
+                // Phase follows distance walked, so bob and footsteps stay locked together at any speed.
+                float strideLen = cmd.CrouchHeld ? 0.75f : (cmd.SprintHeld ? 1.25f : 0.9f);
+                _bobPhase += speed * dt / strideLen * Mathf.PI;
+                if (_bobPhase >= Mathf.PI)
                 {
-                    _strideAccum -= strideLen;
+                    _bobPhase %= Mathf.PI;
+                    _stepSide = -_stepSide;
+                    _stepAmp = UnityEngine.Random.Range(0.75f, 1.25f); // no two steps alike
+                    _headVel.y -= (cmd.SprintHeld ? 0.32f : 0.16f) * _stepAmp; // heel strike
                     PlayFootstep(cmd.CrouchHeld, cmd.SprintHeld);
                 }
+                float amp = (cmd.CrouchHeld ? 0.022f : (cmd.SprintHeld ? 0.055f : 0.035f)) * _stepAmp;
+                float arc = Mathf.Sin(_bobPhase);
+                headTarget = new Vector2(_stepSide * arc * amp * 0.8f, arc * amp);
             }
             else
             {
-                swayOffset.y = Mathf.Sin(_breatheTime * 1.15f) * 0.008f;
+                headTarget.y = Mathf.Sin(_breatheTime * 1.15f) * 0.008f + (Mathf.PerlinNoise(_breatheTime * 0.3f, 5f) - 0.5f) * 0.012f;
             }
+
+            // Damped spring: the head has mass, so it lags, overshoots a little and settles.
+            float h = Mathf.Min(dt, 0.04f);
+            _headVel += ((headTarget - _head) * 140f - _headVel * 17f) * h;
+            _head += _headVel * h;
+            swayOffset = _head;
 
             _strafeRoll = Mathf.Lerp(_strafeRoll, -cmd.MoveAxes.x * 1.2f, 1f - Mathf.Exp(-8f * dt));
             _cameraTf.localPosition = new Vector3(swayOffset.x, (_currentEyeY - 0.91f) + swayOffset.y, 0f);
-            _cameraTf.localRotation = Quaternion.Euler(_pitch, 0f, _strafeRoll);
+            // Slow handheld drift, so the camera is never perfectly still.
+            float t = Time.time * 0.35f;
+            float driftPitch = (Mathf.PerlinNoise(t, 0.3f) - 0.5f) * 0.9f;
+            float driftYaw = (Mathf.PerlinNoise(0.7f, t) - 0.5f) * 0.9f;
+            float driftRoll = (Mathf.PerlinNoise(t, t) - 0.5f) * 0.7f;
+            _cameraTf.localRotation = Quaternion.Euler(_viewPitch + driftPitch, driftYaw, _strafeRoll + driftRoll);
 
             _torch?.Tick(dt, swayOffset * 0.30f);
 
