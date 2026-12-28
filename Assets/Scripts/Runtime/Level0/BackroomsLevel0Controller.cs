@@ -27,9 +27,8 @@ namespace Backrooms.Runtime.Level0
         public UniversalRendererData[] rendererDataAssets;
         public VolumeProfile globalVolumeProfile;
 
-        [Header("Phase 2 VHS Materials (Resources/Materials)")]
+        [Header("Phase 2 Single-Pass VHS Material (Resources/Materials)")]
         public Material vhsUberMaterial;
-        public Material vhsOverlayMaterial;
 
         [Header("Extracted lvl0.1.unity Spawn Transform")]
         public Vector3 spawnPosition = Vector3.zero;
@@ -234,7 +233,7 @@ namespace Backrooms.Runtime.Level0
             _zoom.SetBaseFov(DefaultGameplayFov);
 
             _vhs = gameObject.AddComponent<UnlistedVhsController>();
-            _vhs.Initialize(vhsUberMaterial, vhsOverlayMaterial, rendererDataAssets);
+            _vhs.Initialize(vhsUberMaterial, rendererDataAssets);
         }
 
         private void StartGlobalRoomTone()
@@ -377,8 +376,6 @@ namespace Backrooms.Runtime.Level0
 
         private void OnGUI()
         {
-            // Render VHS UI overlay strictly underneath the HUD controls & diagnostics panel
-            _vhs?.RenderOverlay();
             if (_hud != null && _controller != null)
             {
                 _hud.Render(_playerTf.position, _controller.isGrounded);

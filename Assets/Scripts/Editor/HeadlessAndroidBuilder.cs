@@ -52,9 +52,8 @@ namespace Backrooms.Editor
 
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
-                // Phase 2 VHS Materials persisted in Resources/Materials (never stripped in IL2CPP!)
+                // Single-pass Phase 2 VHS Material persisted in Resources/Materials (second OnGUI overlay pass removed in T-105)
                 Material vhsUberMat = BuildVhsUberMaterial($"{ResMatsDir}/M_UnlistedVhsUber.mat");
-                Material vhsOverlayMat = BuildVhsOverlayMaterial($"{ResMatsDir}/M_UnlistedVhsOverlay.mat");
 
                 UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
 
@@ -70,7 +69,6 @@ namespace Backrooms.Editor
                 ctrl.rendererDataAssets = urp.RendererDataAssets;
                 ctrl.globalVolumeProfile = urp.GlobalVolume;
                 ctrl.vhsUberMaterial = vhsUberMat;
-                ctrl.vhsOverlayMaterial = vhsOverlayMat;
                 ctrl.spawnPosition = lmStats.SpawnPos;
                 ctrl.spawnEulerY = lmStats.SpawnRot.eulerAngles.y;
                 ctrl.footstepClips = LoadFootsteps();
@@ -79,11 +77,11 @@ namespace Backrooms.Editor
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
-                Debug.Log("=== [T-104 PRE-BUILD VERIFICATION] ===");
-                Debug.Log($"  Liminality Objects={lmStats.ObjectsPlaced} | StaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt}");
-                Debug.Log($"  BakedLights={lmStats.LightsBaked} | Lightmaps={lmStats.LightmapCount} | UV2Generated={lmStats.Uv2GeneratedCount}");
+                Debug.Log("=== [T-105 PRE-BUILD VERIFICATION] ===");
+                Debug.Log($"  Liminality Objects={lmStats.ObjectsPlaced} | GIStaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt}");
+                Debug.Log($"  BakedLights={lmStats.LightsBaked} | Lightmaps={lmStats.LightmapCount} | BakeSeconds={lmStats.BakeSeconds:F1}s | UV2Generated={lmStats.Uv2GeneratedCount} | UV2Missing={lmStats.Uv2MissingCount}");
                 Debug.Log($"  BoundsMin={lmStats.BoundsMin} | BoundsMax={lmStats.BoundsMax} | Spawn={lmStats.SpawnPos}");
-                Debug.Log($"  VHS Shaders: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | Overlay={vhsOverlayMat != null} ({vhsOverlayMat?.shader?.name})");
+                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | OverlayPass=REMOVED");
                 Debug.Log("======================================");
 
                 BuildPlayerOptions options = new BuildPlayerOptions
@@ -181,8 +179,7 @@ namespace Backrooms.Editor
                 "Universal Render Pipeline/Simple Lit",
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
-                "Hidden/Unlisted/VhsUber",
-                "UI/UnlistedVhsOverlay"
+                "Hidden/Unlisted/VhsUber"
             };
 
             UnityEngine.Object[] gsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
@@ -218,29 +215,21 @@ namespace Backrooms.Editor
         private static Material BuildVhsUberMaterial(string path)
         {
             Shader sh = Shader.Find("Hidden/Unlisted/VhsUber");
-            if (sh == null) throw new Exception("[T-104] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
+            if (sh == null) throw new Exception("[T-105] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) mat = new Material(sh);
             mat.shader = sh;
-            SaveMat(mat, path);
-            return mat;
-        }
-
-        private static Material BuildVhsOverlayMaterial(string path)
-        {
-            Shader sh = Shader.Find("UI/UnlistedVhsOverlay");
-            if (sh == null) throw new Exception("[T-104] Shader 'UI/UnlistedVhsOverlay' failed to compile or was not found!");
-            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (mat == null) mat = new Material(sh);
-            mat.shader = sh;
-            mat.SetFloat("_Opacity", 0.146f);
-            mat.SetFloat("_NoiseAmount", 0.984f);
-            mat.SetFloat("_ScanlineAmount", 0.59f);
-            mat.SetFloat("_ScanlineCount", 777f);
-            mat.SetFloat("_TearStrength", 0.656f);
-            mat.SetFloat("_TearSpeed", 1.39f);
-            mat.SetFloat("_TearCount", 4f);
-            mat.SetFloat("_Flicker", 0.139f);
+            mat.SetFloat("_GrainStrength", 0.036f);
+            mat.SetFloat("_ScanlineStrength", 0.048f);
+            mat.SetFloat("_ScanlineCount", 360f);
+            mat.SetFloat("_Grayscale", 0.08f);
+            mat.SetFloat("_ChromaAmount", 0.0012f);
+            mat.SetFloat("_TrackingStrength", 0.06f);
+            mat.SetFloat("_TrackingSpeed", 0.16f);
+            mat.SetFloat("_TearIntensity", 0f);
+            mat.SetFloat("_LineJitter", 0f);
+            mat.SetFloat("_FfwdIntensity", 0f);
+            mat.SetFloat("_PosterizeLevel", 255f);
             SaveMat(mat, path);
             return mat;
         }

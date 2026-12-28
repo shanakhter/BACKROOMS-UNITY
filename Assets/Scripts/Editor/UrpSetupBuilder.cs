@@ -208,14 +208,14 @@ namespace Backrooms.Editor
             profile.name = "GlobalVolumeProfile";
             AssetDatabase.CreateAsset(profile, VolumeProfilePath);
 
-            // SDR Bloom (threshold < 1.0 so SDR fluorescent panels bloom softly without HDR buffer)
+            // SDR Bloom calibrated so Unlit fluorescent ceiling panels (1.0, 0.98, 0.90) glow softly without milky halos on tiles
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 0.86f;
+            bloom.threshold.value = 0.88f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.42f;
+            bloom.intensity.value = 0.34f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.62f;
+            bloom.scatter.value = 0.58f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             bloom.downscale.overrideState = true;
@@ -224,19 +224,19 @@ namespace Backrooms.Editor
             bloom.maxIterations.value = 4;
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
-            // Verified ColorGrading targets calibrated cleanly for SDR
+            // Cohesive found-footage SDR ColorGrading (restrained saturation so yellow stays eerie ochre-yellow)
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.15f;
+            ca.postExposure.value = 0.10f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 6f;
+            ca.contrast.value = 4f;
             ca.saturation.overrideState = true;
-            ca.saturation.value = 12f;
+            ca.saturation.value = 4f;
             AssetDatabase.AddObjectToAsset(ca, profile);
 
             WhiteBalance wb = profile.Add<WhiteBalance>(true);
             wb.temperature.overrideState = true;
-            wb.temperature.value = -10f;
+            wb.temperature.value = -4f;
             AssetDatabase.AddObjectToAsset(wb, profile);
 
             // Subtle camcorder barrel distortion matching Main Camera Profile 2.asset
@@ -249,9 +249,9 @@ namespace Backrooms.Editor
 
             Vignette vig = profile.Add<Vignette>(true);
             vig.intensity.overrideState = true;
-            vig.intensity.value = 0.18f;
+            vig.intensity.value = 0.16f;
             vig.smoothness.overrideState = true;
-            vig.smoothness.value = 0.50f;
+            vig.smoothness.value = 0.55f;
             AssetDatabase.AddObjectToAsset(vig, profile);
 
             // NOTE: Zero Tonemapping, zero DepthOfField, zero MotionBlur, zero FilmGrain (VHS Uber draws grain in 1 pass!)

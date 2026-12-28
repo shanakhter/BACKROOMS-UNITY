@@ -1,19 +1,25 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Debug = UnityEngine.Debug;
 
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// T-104 Editor Scene Builder + Real Lightmapping.Bake() pipeline:
-    /// Reads Assets/LiminalityPort/lvl0_1_layout.json (exported from Ref #2 Scenes/lvl0.1.unity),
-    /// creates fresh URP 17.7.0 SimpleLit/Lit materials wired to the copied Liminality textures,
-    /// generates UV2 lightmap UVs for static meshes missing UV2, places exact baked lights +
-    /// LightProbeGroup grid, runs Progressive CPU Lightmapping.Bake() with AO ON & NonDirectional
-    /// mode, and logs exact lightmap count and room dimensions.
+    /// T-105 Editor Scene Builder + Real Lightmapping.Bake() pipeline:
+    /// - Emissive ceiling panels use URP/Unlit warm-white (1.0, 0.98, 0.90) with ShadowCastingMode.Off
+    ///   and ContributeGI OFF so baked shadows/lightmaps never darken them into gray squares.
+    /// - Deduplicated StaticBatch meshes are spatially chunked (64m XZ cells, whole-submesh grouping)
+    ///   with stale overlapping static-batch UV2 discarded and fresh non-overlapping UV2 unwrapped per chunk.
+    /// - Compensates Built-in 2022 -> URP 17 inverse-square light falloff (3.6x baked intensity + 1.35x range),
+    ///   raises RenderSettings to a soft warm-olive Backrooms fill + gentle ExponentialSquared fog,
+    ///   and bakes CombinedDirectional 3-bounce Progressive CPU lightmaps with Gaussian filtering (Denoiser None).
+    /// - Restrained _BumpScale (0.35-0.45), matte _Smoothness (0.10-0.18), and soft warm-aged albedo tints
+    ///   keep close-up found-footage surfaces cohesive while directional lightmaps + aniso 8 sharpen far corridors.
     /// </summary>
     public static class LiminalityLevel0SceneBuilder
     {
@@ -23,6 +29,12 @@ namespace Backrooms.Editor
         public const string GeneratedMaterialsDir = "Assets/LiminalityPort/Materials";
         public const string GeneratedUv2Dir = "Assets/Generated/Level0/Meshes";
         public const string LightingSettingsAssetPath = "Assets/Generated/Level0/Level0_LightingSettings.asset";
+
+        private const float SpatialChunkSizeMeters = 64f;
+        private const float UrpPointIntensityMultiplier = 3.6f;
+        private const float UrpPointRangeMultiplier = 1.35f;
+        private const float UrpPointMinRange = 13.5f;
+        private const float UrpPointBounceIntensity = 1.4f;
 
         [Serializable]
         public sealed class LayoutData
@@ -131,6 +143,8 @@ namespace Backrooms.Editor
             public int LightsBaked;
             public int LightmapCount;
             public int Uv2GeneratedCount;
+            public int Uv2MissingCount;
+            public float BakeSeconds;
             public Vector3 BoundsMin;
             public Vector3 BoundsMax;
         }
@@ -140,29 +154,35 @@ namespace Backrooms.Editor
             if (!File.Exists(LayoutJsonPath))
             {
                 throw new FileNotFoundException(
-                    $"[T-104] Missing {LayoutJsonPath}. Run 'python3 /sdcard/Download/stage_t104_liminality.py' in Termux first and commit Assets/LiminalityPort/.");
+                    $"[T-105] Missing {LayoutJsonPath}. Run 'python3 /sdcard/Download/stage_t104_liminality.py' in Termux first and commit Assets/LiminalityPort/.");
             }
 
             Directory.CreateDirectory(GeneratedMaterialsDir);
             Directory.CreateDirectory(GeneratedUv2Dir);
 
+            // Clean stale generated chunk meshes so old unchunked assets do not linger
+            foreach (string oldAsset in Directory.GetFiles(GeneratedUv2Dir, "*.asset"))
+            {
+                string rel = oldAsset.Replace('\\', '/');
+                AssetDatabase.DeleteAsset(rel);
+            }
+
             string json = File.ReadAllText(LayoutJsonPath);
             LayoutData layout = JsonUtility.FromJson<LayoutData>(json);
             if (layout == null || layout.objects == null || layout.objects.Length == 0)
             {
-                throw new Exception($"[T-104] Failed to parse objects from {LayoutJsonPath}.");
+                throw new Exception($"[T-105] Failed to parse objects from {LayoutJsonPath}.");
             }
 
-            // Force NormalMap import type on every texture referenced as _BumpMap
             EnsureNormalMapImportFlags(layout.materials);
 
-            // Build fresh URP 17.7.0 materials (Simple Lit default for fast Adreno 618 shading + Baked Lightmaps!)
-            Dictionary<string, Material> matMap = BuildUrpMaterials(layout.materials);
+            HashSet<string> emissiveMatIds;
+            Dictionary<string, Material> matMap = BuildUrpMaterials(layout.materials, out emissiveMatIds);
 
-            // Cache meshes (with UV2 generated where missing)
             Dictionary<string, Mesh> rawMeshCache = new Dictionary<string, Mesh>();
             Dictionary<string, Mesh> uv2MeshCache = new Dictionary<string, Mesh>();
             int uv2GenCount = 0;
+            int uv2MissingCount = 0;
 
             GameObject root = new GameObject("Liminality_Level0_Baked");
             int placed = 0;
@@ -170,10 +190,9 @@ namespace Backrooms.Editor
             int totalSceneTris = 0;
 
             Material fallbackMat = matMap.Count > 0 ? FirstValue(matMap) : CreateFallbackSimpleLit();
-
-            // Deduplicate Unity StaticBatchInfo submeshes (Combined_Mesh__root__scene__*.asset holds world-space vertices!)
-            // Key = "meshFile|matId|castShadows" -> unique subMesh indices belonging to that exact world-space batch
             Dictionary<string, StaticBatchBucket> batchBuckets = new Dictionary<string, StaticBatchBucket>();
+
+            Debug.Log($"[T-105] Emissive fixture materials (forced URP/Unlit, ShadowCastingMode.Off, no ContributeGI): {string.Join(", ", emissiveMatIds)}");
 
             foreach (ObjectEntry entry in layout.objects)
             {
@@ -184,26 +203,29 @@ namespace Backrooms.Editor
                 go.transform.localScale = ArrToVec3(entry.scale, Vector3.one);
 
                 bool isStatic = entry.isStatic || (entry.boxColliders != null && entry.boxColliders.Length > 0);
+                bool isFixtureByName = IsLightFixtureName(entry.name);
                 bool isStaticBatchSubmesh = !string.IsNullOrEmpty(entry.meshFile)
                     && entry.subMeshCount > 0
                     && entry.meshFile.StartsWith("Combined_Mesh", StringComparison.OrdinalIgnoreCase);
 
                 if (isStaticBatchSubmesh)
                 {
-                    // Collect submeshes only once per (meshFile, materialId) — NEVER duplicate the full Combined_Mesh!
                     int matSlots = entry.materialIds != null ? entry.materialIds.Length : 0;
                     for (int s = 0; s < entry.subMeshCount; s++)
                     {
                         int subIdx = entry.firstSubMesh + s;
                         string mid = s < matSlots ? entry.materialIds[s] : (matSlots > 0 ? entry.materialIds[0] : "");
-                        string key = $"{entry.meshFile}|{mid}|{(entry.castShadows == 0 ? 0 : 1)}";
+                        bool isEmissive = emissiveMatIds.Contains(mid);
+                        bool castShadows = !isEmissive && !isFixtureByName && (entry.castShadows != 0);
+                        string key = $"{entry.meshFile}|{mid}|{(castShadows ? 1 : 0)}|{(isEmissive ? 1 : 0)}";
                         if (!batchBuckets.TryGetValue(key, out StaticBatchBucket bucket))
                         {
                             bucket = new StaticBatchBucket
                             {
                                 MeshFile = entry.meshFile,
                                 MaterialId = mid,
-                                CastShadows = entry.castShadows != 0,
+                                CastShadows = castShadows,
+                                IsEmissiveUnlit = isEmissive,
                                 SubMeshIndices = new HashSet<int>()
                             };
                             batchBuckets[key] = bucket;
@@ -216,32 +238,39 @@ namespace Backrooms.Editor
                     Mesh rawMesh = LoadMeshAsset(entry.meshFile, rawMeshCache);
                     if (rawMesh != null)
                     {
-                        Mesh finalMesh = rawMesh;
-                        if (isStatic)
+                        int matCount = Mathf.Max(1, entry.materialIds != null ? entry.materialIds.Length : 1);
+                        Material[] assigned = new Material[matCount];
+                        bool allEmissive = true;
+                        for (int m = 0; m < matCount; m++)
                         {
-                            finalMesh = EnsureUv2Mesh(entry.meshFile, rawMesh, uv2MeshCache, ref uv2GenCount);
+                            string mid = (entry.materialIds != null && m < entry.materialIds.Length) ? entry.materialIds[m] : "";
+                            if (!emissiveMatIds.Contains(mid)) allEmissive = false;
+                            if (!string.IsNullOrEmpty(mid) && matMap.TryGetValue(mid, out Material resolved))
+                                assigned[m] = resolved;
+                            else
+                                assigned[m] = fallbackMat;
+                        }
+
+                        bool contributeGi = isStatic && !allEmissive;
+                        Mesh finalMesh = rawMesh;
+                        if (contributeGi)
+                        {
+                            bool forceRegen = !HasValidUnitUv2(rawMesh);
+                            finalMesh = EnsureUv2Mesh(entry.meshFile, rawMesh, uv2MeshCache, forceRegen, ref uv2GenCount, ref uv2MissingCount);
                         }
 
                         MeshFilter mf = go.AddComponent<MeshFilter>();
                         mf.sharedMesh = finalMesh;
 
                         MeshRenderer mr = go.AddComponent<MeshRenderer>();
-                        int matCount = Mathf.Max(1, entry.materialIds != null ? entry.materialIds.Length : 1);
-                        Material[] assigned = new Material[matCount];
-                        for (int m = 0; m < matCount; m++)
-                        {
-                            string mid = (entry.materialIds != null && m < entry.materialIds.Length) ? entry.materialIds[m] : "";
-                            if (!string.IsNullOrEmpty(mid) && matMap.TryGetValue(mid, out Material resolved))
-                                assigned[m] = resolved;
-                            else
-                                assigned[m] = fallbackMat;
-                        }
                         mr.sharedMaterials = assigned;
-                        mr.shadowCastingMode = entry.castShadows == 0 ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                        mr.shadowCastingMode = (allEmissive || isFixtureByName || entry.castShadows == 0)
+                            ? ShadowCastingMode.Off
+                            : ShadowCastingMode.On;
                         mr.receiveShadows = false;
                         totalSceneTris += finalMesh.triangles.Length / 3;
 
-                        if (isStatic)
+                        if (contributeGi)
                         {
                             StaticEditorFlags flags = StaticEditorFlags.BatchingStatic
                                 | StaticEditorFlags.ContributeGI
@@ -252,10 +281,14 @@ namespace Backrooms.Editor
                             mr.receiveGI = ReceiveGI.Lightmaps;
                             staticRenderers++;
                         }
+                        else if (isStatic)
+                        {
+                            GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.OccludeeStatic);
+                        }
                     }
                     else
                     {
-                        Debug.LogWarning($"[T-104] Could not load mesh '{entry.meshFile}' for '{entry.name}'.");
+                        Debug.LogWarning($"[T-105] Could not load mesh '{entry.meshFile}' for '{entry.name}'.");
                     }
                 }
 
@@ -284,65 +317,98 @@ namespace Backrooms.Editor
                 placed++;
             }
 
-            // Emit ONE compact world-space static renderer per unique (Combined_Mesh, Material) bucket!
+            // Emit spatially chunked world-space static meshes (whole-submesh grouping into 64m XZ cells).
+            // Never copy stale Combined_Mesh UV2: each chunk gets fresh non-overlapping UV2 + its own atlas slot!
             int bucketIdx = 0;
+            int emissivePanelsPlaced = 0;
             foreach (StaticBatchBucket bucket in batchBuckets.Values)
             {
                 Mesh rawCombined = LoadMeshAsset(bucket.MeshFile, rawMeshCache);
                 if (rawCombined == null)
                 {
-                    Debug.LogWarning($"[T-104] Missing combined mesh '{bucket.MeshFile}'.");
+                    Debug.LogWarning($"[T-105] Missing combined mesh '{bucket.MeshFile}'.");
                     continue;
                 }
 
-                Mesh compacted = BuildCompactedWorldMesh(rawCombined, bucket.SubMeshIndices, $"L0_Batch_{bucketIdx}_{SanitizeName(bucket.MaterialId)}");
-                if (compacted == null)
+                List<Mesh> chunkMeshes = BuildSpatiallyChunkedWorldMeshes(
+                    rawCombined,
+                    bucket.SubMeshIndices,
+                    $"L0_Batch_{bucketIdx}_{SanitizeName(bucket.MaterialId)}",
+                    bucket.IsEmissiveUnlit ? 0f : SpatialChunkSizeMeters);
+
+                if (chunkMeshes.Count == 0)
                 {
-                    Debug.LogError($"[T-104] Failed to compact '{bucket.MeshFile}' (readable={rawCombined.isReadable}, subMeshes={rawCombined.subMeshCount}, requested={bucket.SubMeshIndices.Count})!");
+                    Debug.LogError($"[T-105] Failed to compact '{bucket.MeshFile}' (readable={rawCombined.isReadable}, subMeshes={rawCombined.subMeshCount}, requested={bucket.SubMeshIndices.Count})!");
                     continue;
                 }
 
-                // Always persist compacted in-memory meshes to disk so Boot.unity never drops Missing Mesh refs!
-                Mesh finalBatchMesh = EnsureUv2Mesh(compacted.name, compacted, uv2MeshCache, ref uv2GenCount);
-                if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(finalBatchMesh)))
+                Material batchMat = (!string.IsNullOrEmpty(bucket.MaterialId) && matMap.TryGetValue(bucket.MaterialId, out Material bm)) ? bm : fallbackMat;
+
+                for (int c = 0; c < chunkMeshes.Count; c++)
                 {
-                    string batchAssetPath = $"{GeneratedUv2Dir}/{finalBatchMesh.name}.asset";
-                    if (AssetDatabase.LoadAssetAtPath<Mesh>(batchAssetPath) != null) AssetDatabase.DeleteAsset(batchAssetPath);
-                    AssetDatabase.CreateAsset(finalBatchMesh, batchAssetPath);
+                    Mesh compacted = chunkMeshes[c];
+                    Mesh finalBatchMesh = compacted;
+
+                    if (!bucket.IsEmissiveUnlit)
+                    {
+                        // FORCE fresh UV2 on every compacted Combined_Mesh chunk (original UV2 spans multiple atlases and overlaps!)
+                        finalBatchMesh = EnsureUv2Mesh(compacted.name, compacted, uv2MeshCache, true, ref uv2GenCount, ref uv2MissingCount);
+                    }
+
+                    if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(finalBatchMesh)))
+                    {
+                        string batchAssetPath = $"{GeneratedUv2Dir}/{finalBatchMesh.name}.asset";
+                        if (AssetDatabase.LoadAssetAtPath<Mesh>(batchAssetPath) != null) AssetDatabase.DeleteAsset(batchAssetPath);
+                        AssetDatabase.CreateAsset(finalBatchMesh, batchAssetPath);
+                    }
+
+                    GameObject batchGo = new GameObject(compacted.name);
+                    batchGo.transform.SetParent(root.transform, false);
+                    batchGo.transform.position = Vector3.zero;
+                    batchGo.transform.rotation = Quaternion.identity;
+                    batchGo.transform.localScale = Vector3.one;
+
+                    batchGo.AddComponent<MeshFilter>().sharedMesh = finalBatchMesh;
+                    MeshRenderer mr = batchGo.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = batchMat;
+                    mr.shadowCastingMode = (bucket.IsEmissiveUnlit || !bucket.CastShadows)
+                        ? ShadowCastingMode.Off
+                        : ShadowCastingMode.On;
+                    mr.receiveShadows = false;
+
+                    if (bucket.IsEmissiveUnlit)
+                    {
+                        GameObjectUtility.SetStaticEditorFlags(batchGo, StaticEditorFlags.OccludeeStatic);
+                        emissivePanelsPlaced++;
+                    }
+                    else
+                    {
+                        StaticEditorFlags flags = StaticEditorFlags.BatchingStatic
+                            | StaticEditorFlags.ContributeGI
+                            | StaticEditorFlags.ReflectionProbeStatic
+                            | StaticEditorFlags.OccluderStatic
+                            | StaticEditorFlags.OccludeeStatic;
+                        GameObjectUtility.SetStaticEditorFlags(batchGo, flags);
+                        mr.receiveGI = ReceiveGI.Lightmaps;
+                        staticRenderers++;
+                    }
+
+                    totalSceneTris += finalBatchMesh.triangles.Length / 3;
                 }
-                GameObject batchGo = new GameObject(compacted.name);
-                batchGo.transform.SetParent(root.transform, false);
-                batchGo.transform.position = Vector3.zero;
-                batchGo.transform.rotation = Quaternion.identity;
-                batchGo.transform.localScale = Vector3.one;
-
-                batchGo.AddComponent<MeshFilter>().sharedMesh = finalBatchMesh;
-                MeshRenderer mr = batchGo.AddComponent<MeshRenderer>();
-                mr.sharedMaterial = (!string.IsNullOrEmpty(bucket.MaterialId) && matMap.TryGetValue(bucket.MaterialId, out Material bm)) ? bm : fallbackMat;
-                mr.shadowCastingMode = bucket.CastShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
-                mr.receiveShadows = false;
-
-                StaticEditorFlags flags = StaticEditorFlags.BatchingStatic
-                    | StaticEditorFlags.ContributeGI
-                    | StaticEditorFlags.ReflectionProbeStatic
-                    | StaticEditorFlags.OccluderStatic
-                    | StaticEditorFlags.OccludeeStatic;
-                GameObjectUtility.SetStaticEditorFlags(batchGo, flags);
-                mr.receiveGI = ReceiveGI.Lightmaps;
-
-                totalSceneTris += finalBatchMesh.triangles.Length / 3;
-                staticRenderers++;
                 bucketIdx++;
             }
-            Debug.Log($"[T-104] Deduplicated static batches={bucketIdx} | totalStaticRenderers={staticRenderers} | totalSceneTris={totalSceneTris:N0}");
 
-            // Apply exact lvl0.1.unity RenderSettings
+            Debug.Log($"[T-105] StaticBatch buckets={bucketIdx} | emissiveUnlitBatches={emissivePanelsPlaced} | GIStaticRenderers={staticRenderers} | totalSceneTris={totalSceneTris:N0}");
+            LogUv2CoverageSummary(root);
+
+            // Soft warm-olive ambient fill + gentle ExponentialSquared haze for distant corridors
             ApplyRenderSettings(layout.renderSettings);
 
-            // Place static Baked Lights matching lvl0.1.unity
+            // Place static Baked Lights compensated for URP 17 linear inverse-square falloff
             GameObject lightRoot = new GameObject("BakedLights_lvl0_1");
             lightRoot.transform.SetParent(root.transform, false);
             int bakedLights = 0;
+            Color warmFluorescent = new Color(1.0f, 0.95f, 0.80f, 1.0f);
             if (layout.lights != null)
             {
                 foreach (LightEntry le in layout.lights)
@@ -354,9 +420,22 @@ namespace Backrooms.Editor
 
                     Light lt = lgo.AddComponent<Light>();
                     lt.type = le.type == 0 ? LightType.Spot : (le.type == 1 ? LightType.Directional : (le.type == 3 ? LightType.Rectangle : LightType.Point));
-                    lt.color = ArrToColor(le.color, Color.white);
-                    lt.intensity = Mathf.Max(0.05f, le.intensity);
-                    lt.range = Mathf.Max(1f, le.range);
+                    Color rawCol = ArrToColor(le.color, Color.white);
+                    lt.color = Color.Lerp(rawCol, warmFluorescent, 0.42f);
+
+                    float baseIntensity = Mathf.Max(0.05f, le.intensity);
+                    if (lt.type == LightType.Point || lt.type == LightType.Spot)
+                    {
+                        lt.intensity = baseIntensity * UrpPointIntensityMultiplier;
+                        lt.range = Mathf.Max(le.range * UrpPointRangeMultiplier, UrpPointMinRange);
+                        lt.bounceIntensity = UrpPointBounceIntensity;
+                    }
+                    else
+                    {
+                        lt.intensity = baseIntensity;
+                        lt.range = Mathf.Max(1f, le.range);
+                    }
+
                     if (lt.type == LightType.Spot)
                     {
                         lt.spotAngle = Mathf.Clamp(le.spotAngle, 5f, 170f);
@@ -372,22 +451,25 @@ namespace Backrooms.Editor
             Vector3 bMax = ArrToVec3(layout.boundsMax, new Vector3(20f, 5f, 20f));
             BuildLightProbeGrid(root.transform, bMin, bMax);
 
-            // Save scene to disk BEFORE baking so Unity persists Lightmap .exr + LightingData.asset next to Boot.unity
+            // Persist scene & meshes before baking so Unity writes Lightmap .exr + dir.png + LightingData.asset next to Boot.unity
+            AssetDatabase.SaveAssets();
             if (!string.IsNullOrEmpty(scenePath))
             {
                 UnityEditor.SceneManagement.EditorSceneManager.SaveScene(targetScene, scenePath);
             }
 
-            // Configure LightingSettings and bake synchronously!
             LightingSettings ls = CreateOrUpdateLightingSettings();
             Lightmapping.lightingSettings = ls;
             Lightmapping.giWorkflowMode = Lightmapping.GIWorkflowMode.OnDemand;
             Lightmapping.Clear();
 
-            Debug.Log($"[T-104] Starting Progressive CPU Lightmapping.Bake() | staticRenderers={staticRenderers} | bakedLights={bakedLights} | uv2Generated={uv2GenCount} ...");
+            Debug.Log($"[T-105] Starting CombinedDirectional Progressive CPU Lightmapping.Bake() | GIStaticRenderers={staticRenderers} | bakedLights={bakedLights} | uv2Generated={uv2GenCount} | uv2Missing={uv2MissingCount} | res={ls.lightmapResolution} | bounces={ls.maxBounces} | direct={ls.directSampleCount} | indirect={ls.indirectSampleCount} ...");
+            Stopwatch sw = Stopwatch.StartNew();
             bool bakeOk = Lightmapping.Bake();
+            sw.Stop();
             int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
-            Debug.Log($"[T-104] Lightmapping.Bake() completed (ok={bakeOk}) | lightmaps={lmCount}");
+            float bakeSecs = (float)sw.Elapsed.TotalSeconds;
+            Debug.Log($"[T-105] Lightmapping.Bake() finished (ok={bakeOk}) | lightmaps={lmCount} | mode={LightmapSettings.lightmapsMode} | elapsed={bakeSecs:F1}s");
 
             BuildResultStats stats = new BuildResultStats
             {
@@ -399,12 +481,22 @@ namespace Backrooms.Editor
                 LightsBaked = bakedLights,
                 LightmapCount = lmCount,
                 Uv2GeneratedCount = uv2GenCount,
+                Uv2MissingCount = uv2MissingCount,
+                BakeSeconds = bakeSecs,
                 BoundsMin = bMin,
                 BoundsMax = bMax
             };
 
             AssetDatabase.SaveAssets();
             return stats;
+        }
+
+        private static bool IsLightFixtureName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            return name.IndexOf("light", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("exitsign", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("lamp", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static void EnsureNormalMapImportFlags(MaterialEntry[] mats)
@@ -439,9 +531,10 @@ namespace Backrooms.Editor
             if (anyChanged) AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         }
 
-        private static Dictionary<string, Material> BuildUrpMaterials(MaterialEntry[] entries)
+        private static Dictionary<string, Material> BuildUrpMaterials(MaterialEntry[] entries, out HashSet<string> emissiveMatIds)
         {
             Dictionary<string, Material> map = new Dictionary<string, Material>();
+            emissiveMatIds = new HashSet<string>();
             if (entries == null) return map;
 
             HashSet<string> colorTexFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -453,19 +546,66 @@ namespace Backrooms.Editor
 
             Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit");
             Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
             if (simpleLit == null) simpleLit = lit;
+            if (unlit == null) unlit = simpleLit;
 
             foreach (MaterialEntry e in entries)
             {
                 string matPath = $"{GeneratedMaterialsDir}/{e.id}.mat";
+                string lowId = $"{e.id}_{e.name}".ToLowerInvariant();
+                bool isCeilingLightPanel = e.hasEmission
+                    || (string.IsNullOrEmpty(e.mainTex) && lowId.Contains("light"));
+
+                if (isCeilingLightPanel)
+                {
+                    emissiveMatIds.Add(e.id);
+                    Material lightMat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+                    if (lightMat == null) lightMat = new Material(unlit);
+                    else lightMat.shader = unlit;
+
+                    // Bright evenly lit warm-white fluorescent panel (URP/Unlit guarantees shadows/lightmaps never darken it!)
+                    lightMat.SetColor("_BaseColor", new Color(1.0f, 0.98f, 0.90f, 1.0f));
+                    if (!string.IsNullOrEmpty(e.emTex))
+                    {
+                        Texture2D emTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.emTex}");
+                        if (emTex != null) lightMat.SetTexture("_BaseMap", emTex);
+                    }
+                    lightMat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+                    lightMat.enableInstancing = false;
+                    SaveMaterialAsset(lightMat, matPath);
+                    map[e.id] = lightMat;
+                    continue;
+                }
+
+                bool isCarpet = lowId.Contains("carpet") || lowId.Contains("ground") || lowId.Contains("carplvl");
+                bool isRoof = lowId.Contains("roof") || lowId.Contains("ceiling");
+                bool isWall = lowId.Contains("wall");
+
                 Shader chosen = (e.metallic > 0.35f && lit != null) ? lit : simpleLit;
                 Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
                 if (mat == null) mat = new Material(chosen);
                 else mat.shader = chosen;
 
+                // Gently soften stark digital brightness/saturation into cohesive aged 1998 Backrooms tones
                 Color baseCol = ArrToColor(e.baseColor, Color.white);
+                if (isRoof)
+                {
+                    baseCol = new Color(baseCol.r * 0.90f, baseCol.g * 0.88f, baseCol.b * 0.80f, baseCol.a);
+                }
+                else if (isWall)
+                {
+                    baseCol = new Color(baseCol.r * 0.94f, baseCol.g * 0.91f, baseCol.b * 0.82f, baseCol.a);
+                }
+                else if (isCarpet)
+                {
+                    baseCol = new Color(baseCol.r * 0.92f, baseCol.g * 0.89f, baseCol.b * 0.80f, baseCol.a);
+                }
                 mat.SetColor("_BaseColor", baseCol);
-                mat.SetFloat("_Smoothness", Mathf.Clamp01(e.smoothness));
+
+                // Matte roughness targets so dynamic flashlight never creates distracting plastic sparkle up close
+                float smooth = isCarpet || isRoof ? 0.10f : (isWall ? 0.18f : (e.metallic > 0.35f ? Mathf.Clamp(e.smoothness, 0.18f, 0.32f) : Mathf.Clamp(e.smoothness, 0.08f, 0.22f)));
+                mat.SetFloat("_Smoothness", smooth);
                 if (chosen == lit)
                 {
                     mat.SetFloat("_Metallic", Mathf.Clamp01(e.metallic));
@@ -488,28 +628,19 @@ namespace Backrooms.Editor
                     if (bump != null)
                     {
                         mat.SetTexture("_BumpMap", bump);
-                        mat.SetFloat("_BumpScale", e.bumpScale);
+                        // Keep normal relief grounded (0.35-0.45 instead of crunchy 1.0-1.87 in Ref #2 where _NORMALMAP was off!)
+                        float tunedBump = isCarpet || isRoof ? 0.35f : (isWall ? 0.45f : 0.40f);
+                        mat.SetFloat("_BumpScale", tunedBump);
                         mat.EnableKeyword("_NORMALMAP");
                     }
                 }
-
-                if (e.hasEmission)
-                {
-                    Color emCol = ArrToColor(e.emColor, Color.white);
-                    mat.SetColor("_EmissionColor", emCol);
-                    if (!string.IsNullOrEmpty(e.emTex))
-                    {
-                        Texture2D emTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.emTex}");
-                        if (emTex != null) mat.SetTexture("_EmissionMap", emTex);
-                    }
-                    mat.EnableKeyword("_EMISSION");
-                    mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
-                }
                 else
                 {
-                    mat.DisableKeyword("_EMISSION");
-                    mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+                    mat.DisableKeyword("_NORMALMAP");
                 }
+
+                mat.DisableKeyword("_EMISSION");
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
 
                 if (e.isTransparent)
                 {
@@ -530,12 +661,17 @@ namespace Backrooms.Editor
                 }
 
                 mat.enableInstancing = false; // SRP Batcher takes priority!
-                if (AssetDatabase.GetAssetPath(mat) == "") AssetDatabase.CreateAsset(mat, matPath);
-                else EditorUtility.SetDirty(mat);
+                SaveMaterialAsset(mat, matPath);
                 map[e.id] = mat;
             }
             AssetDatabase.SaveAssets();
             return map;
+        }
+
+        private static void SaveMaterialAsset(Material mat, string path)
+        {
+            if (AssetDatabase.GetAssetPath(mat) == "") AssetDatabase.CreateAsset(mat, path);
+            else EditorUtility.SetDirty(mat);
         }
 
         private static Mesh LoadMeshAsset(string meshFile, Dictionary<string, Mesh> cache)
@@ -578,16 +714,43 @@ namespace Backrooms.Editor
             return found;
         }
 
-        private static Mesh EnsureUv2Mesh(string meshKey, Mesh src, Dictionary<string, Mesh> uv2Cache, ref int generatedCount)
+        private static bool HasValidUnitUv2(Mesh src)
         {
-            if (uv2Cache.TryGetValue(meshKey, out Mesh cached)) return cached;
-            if (src.uv2 != null && src.uv2.Length == src.vertexCount && src.uv2.Length > 0)
+            if (src == null || src.uv2 == null || src.uv2.Length != src.vertexCount || src.uv2.Length == 0)
+                return false;
+
+            Vector2[] uv2 = src.uv2;
+            float minX = float.MaxValue, maxX = float.MinValue;
+            float minY = float.MaxValue, maxY = float.MinValue;
+            for (int i = 0; i < uv2.Length; i++)
+            {
+                Vector2 p = uv2[i];
+                if (float.IsNaN(p.x) || float.IsNaN(p.y) || p.x < -0.001f || p.x > 1.001f || p.y < -0.001f || p.y > 1.001f)
+                    return false;
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+            }
+            return (maxX - minX) > 0.001f && (maxY - minY) > 0.001f;
+        }
+
+        private static Mesh EnsureUv2Mesh(
+            string meshKey,
+            Mesh src,
+            Dictionary<string, Mesh> uv2Cache,
+            bool forceRegenerate,
+            ref int generatedCount,
+            ref int missingCount)
+        {
+            if (!forceRegenerate && uv2Cache.TryGetValue(meshKey, out Mesh cached)) return cached;
+            if (!forceRegenerate && HasValidUnitUv2(src))
             {
                 uv2Cache[meshKey] = src;
                 return src;
             }
 
-            string safe = meshKey.Replace("BUILTIN:", "Builtin_").Replace(".", "_").Replace("/", "_");
+            string safe = meshKey.Replace("BUILTIN:", "Builtin_").Replace(".", "_").Replace("/", "_").Replace(" ", "_");
             string outPath = $"{GeneratedUv2Dir}/{safe}_UV2.asset";
             Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(outPath);
             if (existing != null) AssetDatabase.DeleteAsset(outPath);
@@ -596,7 +759,18 @@ namespace Backrooms.Editor
             clone.name = $"{src.name}_UV2";
             try
             {
-                Unwrapping.GenerateSecondaryUVSet(clone);
+                UnwrapParam param;
+                UnwrapParam.SetDefaults(out param);
+                param.hardAngle = 88f;
+                param.packMargin = 6f / 1024f;
+                Unwrapping.GenerateSecondaryUVSet(clone, param);
+
+                if (clone.uv2 == null || clone.uv2.Length != clone.vertexCount)
+                {
+                    missingCount++;
+                    Debug.LogError($"[T-105][UV2] FAILED after unwrap: {meshKey} verts={clone.vertexCount} uv2={(clone.uv2 != null ? clone.uv2.Length : 0)}");
+                }
+
                 AssetDatabase.CreateAsset(clone, outPath);
                 generatedCount++;
                 uv2Cache[meshKey] = clone;
@@ -604,29 +778,52 @@ namespace Backrooms.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[T-104] UV2 unwrap skipped for '{meshKey}' (readable={src.isReadable}): {ex.Message}");
+                missingCount++;
+                Debug.LogWarning($"[T-105][UV2] Unwrap skipped for '{meshKey}' (readable={src.isReadable}): {ex.Message}");
                 UnityEngine.Object.DestroyImmediate(clone);
                 uv2Cache[meshKey] = src;
                 return src;
             }
         }
 
+        private static void LogUv2CoverageSummary(GameObject root)
+        {
+            MeshRenderer[] renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            int giCount = 0;
+            int missingUv2 = 0;
+            foreach (MeshRenderer mr in renderers)
+            {
+                StaticEditorFlags flags = GameObjectUtility.GetStaticEditorFlags(mr.gameObject);
+                if ((flags & StaticEditorFlags.ContributeGI) == 0) continue;
+
+                MeshFilter mf = mr.GetComponent<MeshFilter>();
+                Mesh mesh = mf != null ? mf.sharedMesh : null;
+                int verts = mesh != null ? mesh.vertexCount : 0;
+                int uv2Count = (mesh != null && mesh.uv2 != null) ? mesh.uv2.Length : 0;
+                bool ok = mesh != null && verts > 0 && uv2Count == verts;
+                if (!ok) missingUv2++;
+                giCount++;
+
+                Debug.Log($"[T-105][UV2] {(ok ? "OK" : "MISSING")} go={mr.gameObject.name} mesh={(mesh != null ? mesh.name : "NULL")} verts={verts} uv2={uv2Count}");
+            }
+            Debug.Log($"[T-105][UV2] SUMMARY GIStaticRenderers={giCount} | MissingUV2={missingUv2}");
+        }
+
         private static void ApplyRenderSettings(RenderSettingsData rs)
         {
-            if (rs == null) return;
-            RenderSettings.fog = rs.fog;
-            RenderSettings.fogMode = rs.fogMode == 1 ? FogMode.Linear : (rs.fogMode == 2 ? FogMode.Exponential : FogMode.ExponentialSquared);
-            RenderSettings.fogColor = ArrToColor(rs.fogColor, Color.gray);
-            RenderSettings.fogDensity = rs.fogDensity;
-            RenderSettings.fogStartDistance = rs.fogStart;
-            RenderSettings.fogEndDistance = rs.fogEnd;
+            // Gentle eerie warm-olive haze so distant corridors dissolve smoothly instead of popping flat
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.27f, 0.25f, 0.17f, 1.0f);
+            RenderSettings.fogDensity = 0.019f;
 
-            RenderSettings.ambientMode = rs.ambientMode == 1 ? AmbientMode.Trilight : (rs.ambientMode == 3 ? AmbientMode.Flat : AmbientMode.Skybox);
-            RenderSettings.ambientIntensity = rs.ambientIntensity;
-            RenderSettings.ambientSkyColor = ArrToColor(rs.ambientSky, Color.black);
-            RenderSettings.ambientEquatorColor = ArrToColor(rs.ambientEquator, new Color(0.114f, 0.125f, 0.133f));
-            RenderSettings.ambientGroundColor = ArrToColor(rs.ambientGround, new Color(0.047f, 0.043f, 0.035f));
-            RenderSettings.reflectionIntensity = rs.reflectionIntensity;
+            // Soft warm-olive Backrooms ambient floor so dark alcoves stay moody instead of crushing to #000000
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.24f, 0.23f, 0.17f, 1.0f);
+            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.19f, 0.14f, 1.0f);
+            RenderSettings.ambientGroundColor = new Color(0.14f, 0.13f, 0.09f, 1.0f);
+            RenderSettings.ambientIntensity = 1.0f;
+            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.28f, rs.reflectionIntensity) : 0.30f;
             RenderSettings.skybox = null;
         }
 
@@ -637,9 +834,9 @@ namespace Backrooms.Editor
             LightProbeGroup lpg = go.AddComponent<LightProbeGroup>();
 
             List<Vector3> probes = new List<Vector3>();
-            float step = 6f;
-            float y0 = bMin.y + 1.0f;
-            float y1 = Mathf.Min(bMax.y - 0.5f, bMin.y + 2.4f);
+            float step = 8f;
+            float y0 = bMin.y + 1.6f;
+            float y1 = Mathf.Min(bMax.y - 0.5f, bMin.y + 2.8f);
 
             int countX = Mathf.Clamp(Mathf.CeilToInt((bMax.x - bMin.x) / step), 2, 12);
             int countZ = Mathf.Clamp(Mathf.CeilToInt((bMax.z - bMin.z) / step), 2, 12);
@@ -668,26 +865,34 @@ namespace Backrooms.Editor
             ls.bakedGI = true;
             ls.realtimeGI = false;
             ls.lightmapper = LightingSettings.Lightmapper.ProgressiveCPU;
-            ls.directionalityMode = LightmapsMode.NonDirectional;
+            ls.directionalityMode = LightmapsMode.CombinedDirectional;
             ls.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            ls.lightmapResolution = 2.0f; // Fast, crisp 1-2x 1024 atlases for the deduplicated ~201x204m lvl0.1 labyrinth
+            ls.lightmapResolution = 12.0f;
             ls.lightmapMaxSize = 1024;
             ls.lightmapPadding = 4;
             ls.lightmapCompression = LightmapCompression.NormalQuality;
             ls.ao = true;
             ls.aoMaxDistance = 1.0f;
-            ls.aoExponentIndirect = 1.0f;
-            ls.aoExponentDirect = 0.5f;
-            ls.maxBounces = 1;
-            ls.directSampleCount = 8;
-            ls.indirectSampleCount = 12;
-            ls.environmentSampleCount = 8;
-            ls.filteringMode = LightingSettings.FilterMode.Auto;
-            // Disable external CPU denoisers so headless Linux CI Docker never segfaults
+            ls.aoExponentIndirect = 0.70f;
+            ls.aoExponentDirect = 0.30f;
+            ls.maxBounces = 3;
+            ls.directSampleCount = 32;
+            ls.indirectSampleCount = 128;
+            ls.environmentSampleCount = 32;
+
+            // Unity 6 Gaussian CPU filtering (zero external OIDN/OptiX denoiser so headless Linux CI never segfaults!)
+            ls.filteringMode = LightingSettings.FilterMode.Advanced;
+            ls.filterTypeDirect = LightingSettings.FilterType.Gaussian;
+            ls.filteringGaussianRadiusDirect = 2.0f;
+            ls.filterTypeIndirect = LightingSettings.FilterType.Gaussian;
+            ls.filteringGaussianRadiusIndirect = 4.0f;
+            ls.filterTypeAO = LightingSettings.FilterType.Gaussian;
+            ls.filteringGaussianRadiusAO = 2.0f;
             ls.denoiserTypeDirect = LightingSettings.DenoiserType.None;
             ls.denoiserTypeIndirect = LightingSettings.DenoiserType.None;
             ls.denoiserTypeAO = LightingSettings.DenoiserType.None;
-            ls.indirectScale = 0.55f; // Balanced between Light.lighting (0.1) and MYSET (1.0); m_BounceScale defaults to 1.0
+
+            ls.indirectScale = 1.25f;
             EditorUtility.SetDirty(ls);
             return ls;
         }
@@ -697,70 +902,110 @@ namespace Backrooms.Editor
             public string MeshFile;
             public string MaterialId;
             public bool CastShadows;
+            public bool IsEmissiveUnlit;
             public HashSet<int> SubMeshIndices;
         }
 
-        private static Mesh BuildCompactedWorldMesh(Mesh src, HashSet<int> subMeshes, string assetName)
+        private static List<Mesh> BuildSpatiallyChunkedWorldMeshes(Mesh src, HashSet<int> subMeshes, string baseName, float chunkSize)
         {
-            if (src == null || !src.isReadable || subMeshes == null || subMeshes.Count == 0) return null;
+            List<Mesh> result = new List<Mesh>();
+            if (src == null || !src.isReadable || subMeshes == null || subMeshes.Count == 0) return result;
 
             Vector3[] srcVerts = src.vertices;
             Vector3[] srcNorms = src.normals;
             Vector4[] srcTans = src.tangents;
             Vector2[] srcUv0 = src.uv;
-            Vector2[] srcUv2 = src.uv2;
 
             bool hasNorms = srcNorms != null && srcNorms.Length == srcVerts.Length;
             bool hasTans = srcTans != null && srcTans.Length == srcVerts.Length;
             bool hasUv0 = srcUv0 != null && srcUv0.Length == srcVerts.Length;
-            bool hasUv2 = srcUv2 != null && srcUv2.Length == srcVerts.Length;
 
-            Dictionary<int, int> remap = new Dictionary<int, int>();
-            List<Vector3> outVerts = new List<Vector3>();
-            List<Vector3> outNorms = new List<Vector3>();
-            List<Vector4> outTans = new List<Vector4>();
-            List<Vector2> outUv0 = new List<Vector2>();
-            List<Vector2> outUv2 = new List<Vector2>();
-            List<int> outTris = new List<int>();
-
+            // Group whole submeshes by XZ bounding-box center cell so NO quad is torn across chunks
+            Dictionary<string, List<int>> cellToSubMeshes = new Dictionary<string, List<int>>();
             foreach (int subIdx in subMeshes)
             {
                 if (subIdx < 0 || subIdx >= src.subMeshCount) continue;
                 int[] tris = src.GetTriangles(subIdx);
-                for (int i = 0; i < tris.Length; i++)
+                if (tris == null || tris.Length < 3) continue;
+
+                string cellKey = "ALL";
+                if (chunkSize > 1f)
                 {
-                    int oldIdx = tris[i];
-                    if (oldIdx < 0 || oldIdx >= srcVerts.Length) continue;
-                    if (!remap.TryGetValue(oldIdx, out int newIdx))
+                    float minX = float.MaxValue, maxX = float.MinValue;
+                    float minZ = float.MaxValue, maxZ = float.MinValue;
+                    for (int i = 0; i < tris.Length; i++)
                     {
-                        newIdx = outVerts.Count;
-                        remap[oldIdx] = newIdx;
-                        outVerts.Add(srcVerts[oldIdx]);
-                        if (hasNorms) outNorms.Add(srcNorms[oldIdx]);
-                        if (hasTans) outTans.Add(srcTans[oldIdx]);
-                        if (hasUv0) outUv0.Add(srcUv0[oldIdx]);
-                        if (hasUv2) outUv2.Add(srcUv2[oldIdx]);
+                        int vi = tris[i];
+                        if (vi < 0 || vi >= srcVerts.Length) continue;
+                        Vector3 v = srcVerts[vi];
+                        if (v.x < minX) minX = v.x;
+                        if (v.x > maxX) maxX = v.x;
+                        if (v.z < minZ) minZ = v.z;
+                        if (v.z > maxZ) maxZ = v.z;
                     }
-                    outTris.Add(newIdx);
+                    int cx = Mathf.FloorToInt(((minX + maxX) * 0.5f) / chunkSize);
+                    int cz = Mathf.FloorToInt(((minZ + maxZ) * 0.5f) / chunkSize);
+                    cellKey = $"{cx}_{cz}";
                 }
+
+                if (!cellToSubMeshes.TryGetValue(cellKey, out List<int> list))
+                {
+                    list = new List<int>();
+                    cellToSubMeshes[cellKey] = list;
+                }
+                list.Add(subIdx);
             }
 
-            if (outTris.Count < 3 || outVerts.Count == 0) return null;
-
-            Mesh mesh = new Mesh
+            int chunkIdx = 0;
+            foreach (var kv in cellToSubMeshes)
             {
-                name = assetName,
-                indexFormat = outVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16
-            };
-            mesh.SetVertices(outVerts);
-            if (hasNorms) mesh.SetNormals(outNorms);
-            if (hasTans) mesh.SetTangents(outTans);
-            if (hasUv0) mesh.SetUVs(0, outUv0);
-            if (hasUv2) mesh.SetUVs(1, outUv2);
-            mesh.SetTriangles(outTris, 0);
-            if (!hasNorms) mesh.RecalculateNormals();
-            mesh.RecalculateBounds();
-            return mesh;
+                Dictionary<int, int> remap = new Dictionary<int, int>();
+                List<Vector3> outVerts = new List<Vector3>();
+                List<Vector3> outNorms = new List<Vector3>();
+                List<Vector4> outTans = new List<Vector4>();
+                List<Vector2> outUv0 = new List<Vector2>();
+                List<int> outTris = new List<int>();
+
+                foreach (int subIdx in kv.Value)
+                {
+                    int[] tris = src.GetTriangles(subIdx);
+                    for (int i = 0; i < tris.Length; i++)
+                    {
+                        int oldIdx = tris[i];
+                        if (oldIdx < 0 || oldIdx >= srcVerts.Length) continue;
+                        if (!remap.TryGetValue(oldIdx, out int newIdx))
+                        {
+                            newIdx = outVerts.Count;
+                            remap[oldIdx] = newIdx;
+                            outVerts.Add(srcVerts[oldIdx]);
+                            if (hasNorms) outNorms.Add(srcNorms[oldIdx]);
+                            if (hasTans) outTans.Add(srcTans[oldIdx]);
+                            if (hasUv0) outUv0.Add(srcUv0[oldIdx]);
+                        }
+                        outTris.Add(newIdx);
+                    }
+                }
+
+                if (outTris.Count < 3 || outVerts.Count == 0) continue;
+
+                // Intentionally omit stale src.uv2 so EnsureUv2Mesh generates fresh non-overlapping UV2 per chunk!
+                string meshName = cellToSubMeshes.Count > 1 ? $"{baseName}_C{chunkIdx}" : baseName;
+                Mesh mesh = new Mesh
+                {
+                    name = meshName,
+                    indexFormat = outVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16
+                };
+                mesh.SetVertices(outVerts);
+                if (hasNorms) mesh.SetNormals(outNorms);
+                if (hasTans) mesh.SetTangents(outTans);
+                if (hasUv0) mesh.SetUVs(0, outUv0);
+                mesh.SetTriangles(outTris, 0);
+                if (!hasNorms) mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                result.Add(mesh);
+                chunkIdx++;
+            }
+            return result;
         }
 
         private static string SanitizeName(string raw)

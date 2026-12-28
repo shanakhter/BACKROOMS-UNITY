@@ -420,7 +420,7 @@ namespace Backrooms.Runtime.Level0
                 float rx = _statsBtn.xMax + 16f * _uiScale;
                 float ry = (Screen.height - safe.yMax) + 18f * _uiScale;
                 GUI.Label(new Rect(rx, ry, 420f * _uiScale, 36f * _uiScale),
-                    $"{dot}REC {secs / 3600:00}:{(secs % 3600) / 60:00}:{secs % 60:00}  LVL-0 [T-104]", _recStyle);
+                    $"{dot}REC {secs / 3600:00}:{(secs % 3600) / 60:00}:{secs % 60:00}  LVL-0 [T-105]", _recStyle);
 
                 DrawBtn(_torchBtn, TorchIsOn ? "TORCH ON" : "TORCH OFF", TorchIsOn);
                 DrawBtn(_crouchBtn, _crouchActive ? "CROUCH *" : "CROUCH", _crouchActive);

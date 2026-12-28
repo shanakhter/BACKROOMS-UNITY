@@ -54,11 +54,13 @@ namespace Backrooms.Editor
             }
 
             importer.wrapMode = TextureWrapMode.Repeat;
-            bool isArchSurface = lowName.Contains("carpet") || lowName.Contains("ground") ||
-                                 lowName.Contains("floor") || lowName.Contains("wall") ||
-                                 lowName.Contains("ceiling") || lowName.Contains("tile");
-            importer.anisoLevel = isArchSurface ? 4 : 2;
+            bool isArchSurface = lowName.Contains("carpet") || lowName.Contains("carplvl") ||
+                                 lowName.Contains("ground") || lowName.Contains("floor") ||
+                                 lowName.Contains("wall") || lowName.Contains("ceiling") ||
+                                 lowName.Contains("roof") || lowName.Contains("tile");
+            importer.anisoLevel = isArchSurface ? 8 : 2;
             importer.mipmapEnabled = true;
+            importer.mipMapBias = 0f;
             importer.streamingMipmaps = false;
             importer.isReadable = false;
 
