@@ -600,8 +600,7 @@ namespace Backrooms.Editor
             ls.denoiserTypeDirect = LightingSettings.DenoiserType.None;
             ls.denoiserTypeIndirect = LightingSettings.DenoiserType.None;
             ls.denoiserTypeAO = LightingSettings.DenoiserType.None;
-            ls.indirectScale = 0.55f; // Balanced between Light.lighting (0.1) and MYSET (1.0)
-            ls.bounceScale = 1.0f;
+            ls.indirectScale = 0.55f; // Balanced between Light.lighting (0.1) and MYSET (1.0); m_BounceScale defaults to 1.0
             EditorUtility.SetDirty(ls);
             return ls;
         }
@@ -636,7 +635,8 @@ namespace Backrooms.Editor
         {
             if (a == null || a.Length < 4) return Quaternion.identity;
             Quaternion q = new Quaternion(a[0], a[1], a[2], a[3]);
-            return q.sqrMagnitude > 0.0001f ? q.normalized : Quaternion.identity;
+            float magSqr = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+            return magSqr > 0.0001f ? q.normalized : Quaternion.identity;
         }
 
         private static Color ArrToColor(float[] a, Color def)
