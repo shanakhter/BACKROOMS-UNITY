@@ -98,6 +98,8 @@ namespace Backrooms.Editor
             public bool isStatic;
             public string meshFile;
             public string[] materialIds;
+            public int firstSubMesh;
+            public int subMeshCount;
             public int castShadows = 1;
             public BoxColliderEntry[] boxColliders;
             public string meshColliderFile;
@@ -165,8 +167,13 @@ namespace Backrooms.Editor
             GameObject root = new GameObject("Liminality_Level0_Baked");
             int placed = 0;
             int staticRenderers = 0;
+            int totalSceneTris = 0;
 
             Material fallbackMat = matMap.Count > 0 ? FirstValue(matMap) : CreateFallbackSimpleLit();
+
+            // Deduplicate Unity StaticBatchInfo submeshes (Combined_Mesh__root__scene__*.asset holds world-space vertices!)
+            // Key = "meshFile|matId|castShadows" -> unique subMesh indices belonging to that exact world-space batch
+            Dictionary<string, StaticBatchBucket> batchBuckets = new Dictionary<string, StaticBatchBucket>();
 
             foreach (ObjectEntry entry in layout.objects)
             {
@@ -177,7 +184,34 @@ namespace Backrooms.Editor
                 go.transform.localScale = ArrToVec3(entry.scale, Vector3.one);
 
                 bool isStatic = entry.isStatic || (entry.boxColliders != null && entry.boxColliders.Length > 0);
-                if (!string.IsNullOrEmpty(entry.meshFile))
+                bool isStaticBatchSubmesh = !string.IsNullOrEmpty(entry.meshFile)
+                    && entry.subMeshCount > 0
+                    && entry.meshFile.StartsWith("Combined_Mesh", StringComparison.OrdinalIgnoreCase);
+
+                if (isStaticBatchSubmesh)
+                {
+                    // Collect submeshes only once per (meshFile, materialId) — NEVER duplicate the full Combined_Mesh!
+                    int matSlots = entry.materialIds != null ? entry.materialIds.Length : 0;
+                    for (int s = 0; s < entry.subMeshCount; s++)
+                    {
+                        int subIdx = entry.firstSubMesh + s;
+                        string mid = s < matSlots ? entry.materialIds[s] : (matSlots > 0 ? entry.materialIds[0] : "");
+                        string key = $"{entry.meshFile}|{mid}|{(entry.castShadows == 0 ? 0 : 1)}";
+                        if (!batchBuckets.TryGetValue(key, out StaticBatchBucket bucket))
+                        {
+                            bucket = new StaticBatchBucket
+                            {
+                                MeshFile = entry.meshFile,
+                                MaterialId = mid,
+                                CastShadows = entry.castShadows != 0,
+                                SubMeshIndices = new HashSet<int>()
+                            };
+                            batchBuckets[key] = bucket;
+                        }
+                        bucket.SubMeshIndices.Add(subIdx);
+                    }
+                }
+                else if (!string.IsNullOrEmpty(entry.meshFile))
                 {
                     Mesh rawMesh = LoadMeshAsset(entry.meshFile, rawMeshCache);
                     if (rawMesh != null)
@@ -205,6 +239,7 @@ namespace Backrooms.Editor
                         mr.sharedMaterials = assigned;
                         mr.shadowCastingMode = entry.castShadows == 0 ? ShadowCastingMode.Off : ShadowCastingMode.On;
                         mr.receiveShadows = false;
+                        totalSceneTris += finalMesh.triangles.Length / 3;
 
                         if (isStatic)
                         {
@@ -248,6 +283,58 @@ namespace Backrooms.Editor
 
                 placed++;
             }
+
+            // Emit ONE compact world-space static renderer per unique (Combined_Mesh, Material) bucket!
+            int bucketIdx = 0;
+            foreach (StaticBatchBucket bucket in batchBuckets.Values)
+            {
+                Mesh rawCombined = LoadMeshAsset(bucket.MeshFile, rawMeshCache);
+                if (rawCombined == null)
+                {
+                    Debug.LogWarning($"[T-104] Missing combined mesh '{bucket.MeshFile}'.");
+                    continue;
+                }
+
+                Mesh compacted = BuildCompactedWorldMesh(rawCombined, bucket.SubMeshIndices, $"L0_Batch_{bucketIdx}_{SanitizeName(bucket.MaterialId)}");
+                if (compacted == null)
+                {
+                    Debug.LogError($"[T-104] Failed to compact '{bucket.MeshFile}' (readable={rawCombined.isReadable}, subMeshes={rawCombined.subMeshCount}, requested={bucket.SubMeshIndices.Count})!");
+                    continue;
+                }
+
+                // Always persist compacted in-memory meshes to disk so Boot.unity never drops Missing Mesh refs!
+                Mesh finalBatchMesh = EnsureUv2Mesh(compacted.name, compacted, uv2MeshCache, ref uv2GenCount);
+                if (string.IsNullOrEmpty(AssetDatabase.GetAssetPath(finalBatchMesh)))
+                {
+                    string batchAssetPath = $"{GeneratedUv2Dir}/{finalBatchMesh.name}.asset";
+                    if (AssetDatabase.LoadAssetAtPath<Mesh>(batchAssetPath) != null) AssetDatabase.DeleteAsset(batchAssetPath);
+                    AssetDatabase.CreateAsset(finalBatchMesh, batchAssetPath);
+                }
+                GameObject batchGo = new GameObject(compacted.name);
+                batchGo.transform.SetParent(root.transform, false);
+                batchGo.transform.position = Vector3.zero;
+                batchGo.transform.rotation = Quaternion.identity;
+                batchGo.transform.localScale = Vector3.one;
+
+                batchGo.AddComponent<MeshFilter>().sharedMesh = finalBatchMesh;
+                MeshRenderer mr = batchGo.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = (!string.IsNullOrEmpty(bucket.MaterialId) && matMap.TryGetValue(bucket.MaterialId, out Material bm)) ? bm : fallbackMat;
+                mr.shadowCastingMode = bucket.CastShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+
+                StaticEditorFlags flags = StaticEditorFlags.BatchingStatic
+                    | StaticEditorFlags.ContributeGI
+                    | StaticEditorFlags.ReflectionProbeStatic
+                    | StaticEditorFlags.OccluderStatic
+                    | StaticEditorFlags.OccludeeStatic;
+                GameObjectUtility.SetStaticEditorFlags(batchGo, flags);
+                mr.receiveGI = ReceiveGI.Lightmaps;
+
+                totalSceneTris += finalBatchMesh.triangles.Length / 3;
+                staticRenderers++;
+                bucketIdx++;
+            }
+            Debug.Log($"[T-104] Deduplicated static batches={bucketIdx} | totalStaticRenderers={staticRenderers} | totalSceneTris={totalSceneTris:N0}");
 
             // Apply exact lvl0.1.unity RenderSettings
             ApplyRenderSettings(layout.renderSettings);
@@ -583,7 +670,7 @@ namespace Backrooms.Editor
             ls.lightmapper = LightingSettings.Lightmapper.ProgressiveCPU;
             ls.directionalityMode = LightmapsMode.NonDirectional;
             ls.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            ls.lightmapResolution = 2.5f; // Tuned for ~201x204m lvl0.1 labyrinth so 4-vCPU CI bake completes fast in 1-2x 1024 atlases
+            ls.lightmapResolution = 2.0f; // Fast, crisp 1-2x 1024 atlases for the deduplicated ~201x204m lvl0.1 labyrinth
             ls.lightmapMaxSize = 1024;
             ls.lightmapPadding = 4;
             ls.lightmapCompression = LightmapCompression.NormalQuality;
@@ -593,7 +680,7 @@ namespace Backrooms.Editor
             ls.aoExponentDirect = 0.5f;
             ls.maxBounces = 1;
             ls.directSampleCount = 8;
-            ls.indirectSampleCount = 16;
+            ls.indirectSampleCount = 12;
             ls.environmentSampleCount = 8;
             ls.filteringMode = LightingSettings.FilterMode.Auto;
             // Disable external CPU denoisers so headless Linux CI Docker never segfaults
@@ -603,6 +690,83 @@ namespace Backrooms.Editor
             ls.indirectScale = 0.55f; // Balanced between Light.lighting (0.1) and MYSET (1.0); m_BounceScale defaults to 1.0
             EditorUtility.SetDirty(ls);
             return ls;
+        }
+
+        private sealed class StaticBatchBucket
+        {
+            public string MeshFile;
+            public string MaterialId;
+            public bool CastShadows;
+            public HashSet<int> SubMeshIndices;
+        }
+
+        private static Mesh BuildCompactedWorldMesh(Mesh src, HashSet<int> subMeshes, string assetName)
+        {
+            if (src == null || !src.isReadable || subMeshes == null || subMeshes.Count == 0) return null;
+
+            Vector3[] srcVerts = src.vertices;
+            Vector3[] srcNorms = src.normals;
+            Vector4[] srcTans = src.tangents;
+            Vector2[] srcUv0 = src.uv;
+            Vector2[] srcUv2 = src.uv2;
+
+            bool hasNorms = srcNorms != null && srcNorms.Length == srcVerts.Length;
+            bool hasTans = srcTans != null && srcTans.Length == srcVerts.Length;
+            bool hasUv0 = srcUv0 != null && srcUv0.Length == srcVerts.Length;
+            bool hasUv2 = srcUv2 != null && srcUv2.Length == srcVerts.Length;
+
+            Dictionary<int, int> remap = new Dictionary<int, int>();
+            List<Vector3> outVerts = new List<Vector3>();
+            List<Vector3> outNorms = new List<Vector3>();
+            List<Vector4> outTans = new List<Vector4>();
+            List<Vector2> outUv0 = new List<Vector2>();
+            List<Vector2> outUv2 = new List<Vector2>();
+            List<int> outTris = new List<int>();
+
+            foreach (int subIdx in subMeshes)
+            {
+                if (subIdx < 0 || subIdx >= src.subMeshCount) continue;
+                int[] tris = src.GetTriangles(subIdx);
+                for (int i = 0; i < tris.Length; i++)
+                {
+                    int oldIdx = tris[i];
+                    if (oldIdx < 0 || oldIdx >= srcVerts.Length) continue;
+                    if (!remap.TryGetValue(oldIdx, out int newIdx))
+                    {
+                        newIdx = outVerts.Count;
+                        remap[oldIdx] = newIdx;
+                        outVerts.Add(srcVerts[oldIdx]);
+                        if (hasNorms) outNorms.Add(srcNorms[oldIdx]);
+                        if (hasTans) outTans.Add(srcTans[oldIdx]);
+                        if (hasUv0) outUv0.Add(srcUv0[oldIdx]);
+                        if (hasUv2) outUv2.Add(srcUv2[oldIdx]);
+                    }
+                    outTris.Add(newIdx);
+                }
+            }
+
+            if (outTris.Count < 3 || outVerts.Count == 0) return null;
+
+            Mesh mesh = new Mesh
+            {
+                name = assetName,
+                indexFormat = outVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16
+            };
+            mesh.SetVertices(outVerts);
+            if (hasNorms) mesh.SetNormals(outNorms);
+            if (hasTans) mesh.SetTangents(outTans);
+            if (hasUv0) mesh.SetUVs(0, outUv0);
+            if (hasUv2) mesh.SetUVs(1, outUv2);
+            mesh.SetTriangles(outTris, 0);
+            if (!hasNorms) mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static string SanitizeName(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "Default";
+            return raw.Replace("/", "_").Replace("\\", "_").Replace(" ", "_").Replace(".", "_");
         }
 
         private static Material CreateFallbackSimpleLit()

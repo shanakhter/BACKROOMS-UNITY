@@ -1,0 +1,411 @@
+BACKROOMS: UNLISTED — Creative
+Direction Bible
+Prepared by Claude · 28 December 2026
+
+
+1. Concept and lore
+
+The premise
+ • October 1998. Corliss & Dunn Survey Co. sends four people to measure Unit 7 of
+    Harrow Commerce Park, a vacant office due to be gutted.
+ • Each wears a Hi8 camcorder on a chest harness as the job record, and carries a radio, a
+    100 ft tape and chalk.
+ • On day one the inside measures longer than the outside. Behind a patch of newer
+    drywall there is more office. They go in to measure it.
+ • The crew, and the players: Dana Reyes (lead, keeps the sign-out sheet), Marty Kowal
+    (tape), June Abara (drawings), Pell Whitlock (electrical).
+
+
+Why it is called Unlisted
+ • On the drawings, a room missing from the room schedule is marked UNL. The later
+    tapes carry only that label.
+ • In the archive, the digitised tapes surface decades later as unlisted uploads, reachable
+    only by link. No uploader, no description, only the camcorder date stamp.
+ • On the crew, the building takes people off lists: the sign-out sheet, a name badge, the
+    radio roll call. Last of all, the others stop remembering there were four.
+
+
+The one rule
+Something maintains this place. It learned what an office looks like, not what it is for. Every
+wrong detail must be tidy, well made and useless. Anything angry, theatrical or painted in
+blood gets cut.
+
+
+Mystery threads
+None of these is ever explained in text or dialogue.
+
+ • The numbers: measurements grow on every revisit.
+ • The caretaker: things get replaced, swept and straightened.
+ • The list: names quietly disappear.
+
+
+
+
+                                                                                                  1/9
+ • The other pass: the crew finds a cassette with their job number and voices, holding
+    conversations they have not had yet.
+
+
+Micro-details for Level 0
+ 1. Door-frame pencil notes record one corridor three times: 58′ 0″, 58′ 9″, 61′ 4″. Each
+    older figure has one neat line through it. (Zone 1)
+ 2. Four square crush marks in the carpet where a desk stood for years. No desk and no
+    drag marks. (Zone 1)
+ 3. A fire extinguisher tag is initialled monthly. The camcorder says October, yet November
+    to February are already signed. (Zone 1)
+ 4. A sticky note reading “BACK IN 5” is sun-faded, in a place with no window. (Zone 1)
+ 5. An outlet sits sideways at shoulder height. Its plugged-in cord runs back into the same
+    wall. (Zone 1)
+ 6. In one room the ceiling grid is half a tile off, and the edge tiles are trimmed with great
+    care. (Zone 2)
+ 7. A brown tide line 40 cm up the wallpaper keeps exactly the same height through rooms
+    that share no wall. (Zone 2)
+ 8. A paper cup sits precisely under a ceiling stain. It is full, and nothing drips. (Zone 2)
+ 9. Along one corridor the dead tube is always the left one. The single fixture that breaks
+    the pattern marks a patched wall. (Zone 2)
+10. Dead 4 ft tubes lean against a wall, sorted by how black their ends are and wiped clean.
+    (Zone 2)
+11. A key-scratched arrow near the skirting points the way you came. Under it, an older
+    arrow points the other way. (Zone 2)
+12. A wall phone’s coiled cord is stretched tight around a corner. There is no handset on the
+    end. (Zone 3)
+13. A battery exit sign is still lit, hours past the 90 minutes it was built to last. (Zone 3)
+14. A door opens onto wallpaper with the pattern matching perfectly. The carpet shows it
+    has swung thousands of times. (Zone 4)
+15. One line of a visitor log is whited out, and the correction fluid is still tacky. (Zone 4)
+
+Place each hero detail once. A repeated prop destroys belief faster than a plain wall does.
+
+
+2. Level 0 pacing and co-op blueprint
+Target 26 to 30 minutes, with a chalk-mark checkpoint at each zone.
+
+
+
+
+                                                                                                 2/9
+Crew roles
+ • Camera lead has the strongest light, and their view is the canonical save.
+ • Tape holds or walks the measuring tape.
+ • Drawings holds the only paper plan and can mark it.
+ • Electrical carries spare batteries, tests outlets and opens panels.
+ • With two players each takes two roles. With three, Tape and Drawings merge.
+
+Zone 1: Intake (0:00–5:00)
+ • Bright, flat, evenly lit yellow rooms with dry carpet. It should feel dull before it feels
+   wrong.
+ • Task: measure Corridor B. One player hooks the tape and another walks and reads,
+   which teaches co-op without a tutorial.
+ • False alarm at 2:00: a ballast clacks off and restarts.
+ • Turn: the entry opening is now wallpaper. No sound, camera move or prompt. Players
+   find it themselves.
+
+
+Zone 2: The Wet Wing (5:00–11:00)
+ • Sagging tiles, brown rings, darker carpet, one fixture in six dead.
+ • Task: follow the left-tube pattern to the patched wall.
+ • False alarm at 8:00: a soaked tile drops behind the group with a heavy slap. It is only
+   water.
+ • First entity clue at 9:30: the stacked, wiped tubes, delivered in silence.
+
+Zone 3: Dead Circuit (11:00–16:00)
+ • Fixtures die one by one toward the crew, leaving camera lights and the red exit sign.
+ • Battery is the pressure. The crew decides who films and who walks dark.
+ • First undeniable clue at 14:00: one tube in the dead row is new, lit and warm. The old
+   one leans beneath it, and a ceiling tile above is still settling.
+ • Release: power returns everywhere except the new tube.
+
+Zone 4: Panel Room (16:00–23:00)
+ • A fire door swings shut and splits the crew. One side has the breaker panel; the other
+   has the stair door, held by a magnetic lock. Radio only.
+ • The lock releases when its power is cut, but the handwritten circuit card is wrong. One
+   side flips breakers one at a time while the other reports which lights die and whether
+   the lock clicks.
+
+
+
+                                                                                                3/9
+ • At 18:00 the air handler restarts and nudges the fire door an inch.
+ • Trap: one breaker is labelled only UNL. After it is switched off, eight seconds pass, then
+    the panel side hears it snap back. When the camera gets there, the handle is up.
+ • With two players, one works each side.
+
+Zone 5: Stair and exit (23:00–28:00)
+ • Reunion in a quiet concrete stairwell. It goes down more flights than a one-storey unit
+    can hold, and every landing has the same painted number.
+ • The roll call plays over their live radio.
+ • Level 1 is a dark concrete service floor. Low-pressure sodium lamps start a dull pink as
+    the crew enters and take minutes to turn orange. Someone has switched them on for
+    them.
+
+
+Tension curve
+
+ Time              Beat                                              Tension /10
+
+ 0:00              Hum and work talk                                 2
+
+ 3:30              Way back is gone                                  4
+
+ 5:00              Air handler stops for 6 s                         5
+
+ 8:00              Wet tile falls                                    7
+
+ 8:20              Forty seconds of nothing                          3
+
+ 9:30              Stacked tubes, silence                            5
+
+ 11:00             Blackout walks closer                             7
+
+ 14:00             Warm new tube                                     8
+
+ 15:30             Power returns                                     4
+
+ 16:00             Crew is split                                     6
+
+ 20:00             Breaker snaps back                                9
+
+ 23:00             Reunion                                           3
+
+ 25:00             Roll call comes up short                          9
+
+ 27:00             Sodium lamps warm up                              6
+
+
+Follow every peak above 6 with at least 40 quiet seconds. The maintainer is never seen in
+Level 0.
+
+
+                                                                                              4/9
+Keeping immersion in co-op
+ • Proximity voice within a room, hold-to-talk radio beyond it, and walls that muffle.
+ • No name tags, pings or health bars. Players find each other by lights and vest numbers.
+ • A lost player’s screen drops to a blue STOP, and the others hear one radio click. Keying a
+   radio near where they vanished brings the picture back: they are sitting against a wall
+   with the camera off.
+
+
+3. Camcorder UI and menus
+
+Type and colour
+ • On-screen text: VT323, all capitals, warm white with a 2 px black shadow. No panels,
+   gradients or glow.
+ • Paperwork: Courier Prime.
+ • Labels: write them with a real marker on real stock and photograph them.
+ • Check font licences before shipping, and draw ▶ ◀ ‖ as sprites if a glyph is missing.
+
+ Use                                                      Hex
+
+ Phosphor white                                           #E6E3D6
+
+ Dim white                                                #98958A
+
+ Amber warning                                            #C7922E
+
+ Record red                                               #B03A2E
+
+ Stop-screen blue                                         #1C236B
+
+ Off black                                                #0B0B09
+
+ Label cream                                              #D8CEAF
+
+
+
+Safe margins (landscape)
+ • Keep 5% on every side: 120 px left and right, 54 px top and bottom on 2400×1080. Use
+   the phone’s cutout and gesture insets where they are larger.
+ • Touch targets are at least 48 dp, even when the glyph is smaller.
+ • Keep controls away from the side-edge back gesture.
+
+
+
+
+                                                                                             5/9
+Main menu: the tape deck
+
+ PLAY ▶              SP 0:00:00
+
+ ▶ PLAY LAST TAPE
+   NEW RECORDING
+   CREW SIGN-OUT
+   EVIDENCE BOX
+   TRACKING
+   EJECT
+
+        JOB 98-1143 · TAPE 4 OF ?
+
+
+ • The background is a paused frame from the site. On each return, one thing in it has
+   changed.
+ • Selecting makes a heavy VCR key clunk.
+ • TRACKING is Settings, with Reduce Flicker, Motion Blur, Camera Shake and Subtitles.
+
+In-game HUD
+
+ ● REC 0:12:47       SP 37min ▮▮▯
+                                  ‖
+
+
+
+                 ·
+
+
+
+ PM 4:12
+ OCT.14 1998
+
+
+ • The record dot blinks once a second. The date shows for 8 seconds at each zone, then
+   leaves.
+ • The centre dot appears only over something usable.
+ • At one battery bar, amber “BATTERY” blinks slowly.
+ • Stress shows through breathing, autofocus hunting and exposure pumping.
+ • The move stick appears under the thumb. Torch and radio sit at 30% opacity and fade to
+   10% when idle.
+
+
+Pause
+ • “‖ PAUSE” over a frozen frame, two tracking bands crawling upward, timecode stopped.
+ • Options: RESUME, REWIND TO LAST MARK, TRACKING, EJECT.
+
+
+
+
+                                                                                         6/9
+ • In co-op the world keeps running. Show “STILL FRAME — CREW IS LIVE” in amber and
+   keep the radio audible.
+
+
+Co-op lobby: the sign-out sheet
+ • A photographed clipboard headed CORLISS & DUNN, JOB NO. 98-1143 (the join code),
+   SITE: HARROW COMMERCE PK, UNIT 7.
+ • Columns: NAME, CAMERA, RADIO CH, INITIALS, on four ruled lines.
+ • Joining writes your name in, Ready adds initials, and leaving strikes one neat line
+   through it.
+ • The host button reads SIGN OUT.
+
+Loading screens
+ • “THREADING TAPE”, then “REW ◀◀” with the spinning counter as the progress bar.
+ • One still photo with one survey note: “Radio check every ten minutes.” “If the carpet is
+   wet, look up.” “Measure twice. Ours don’t agree.”
+
+
+Camera realism
+ • A green cast under fluorescents that white balance slowly corrects.
+ • Faint vertical smear below bright panels, as a CCD sensor does.
+ • Autofocus hunting and gain noise in the dark.
+ • A thin head-switching noise band at the bottom edge.
+ • Keep these subtle and combine them in one light pass on mobile. Never flash more than
+   three times a second.
+
+
+4. Sound and found audio
+
+Layers
+ • Room hum: magnetic ballasts at 120 Hz with strong 240 and 360 Hz harmonics,
+   because phone speakers barely carry the low note. Loop layers of 23, 31 and 47
+   seconds so the seams never align.
+ • Air: a distant air handler. Its stopping is the best scare you have.
+ • Low dread: 35–55 Hz for headphones with quiet upper harmonics for speakers. Zones 3
+   and 4 only, under a minute at a time.
+ • Footsteps: a short scuff on dry carpet, a squelch and lifting suck on wet, a dry crunch on
+   tile debris, a hard slap with a long tail on concrete. Record at least eight takes of each,
+   and give all crew the same set.
+
+
+
+                                                                                                 7/9
+ • Camcorder: record click, tape motor, focus whine, harness rub and mic knocks. Raise
+    the hiss in silence and duck it after loud sounds, like automatic gain.
+ • Blackout: the hum sags, a small glass tink, a ballast thock, half a second of nothing, then
+    the next fixture.
+ • Distant maintenance, at most once every 90 seconds: a tile set back in its grid, ladder
+    feet on carpet, a tube clicking into its pins, a door closer sighing, and once in the level a
+    very far vacuum cleaner.
+ • Radio: band-limited to about 300–3,000 Hz, with a squelch tail and static that rises with
+    distance.
+
+
+Mix rules
+ • No music and no stingers in Level 0.
+ • After any loud event, leave at least 20 seconds of room tone.
+ • Direct actors to sound tired and practical. The fear lives in the pauses.
+
+Log 1: “Sixty-one four” (found cassette, Zone 2, about 20 s)
+Squelch.
+
+JUNE: Marty, read me Corridor B again.
+
+MARTY: End to end… sixty-one feet, four inches.
+
+JUNE: The building’s fifty-eight.
+
+Four seconds of hiss.
+
+MARTY: Then somebody’s wrong.
+
+JUNE: I did the outside myself.
+
+MARTY: Okay. Hold your end. I’ll walk it again.
+
+JUNE: …Marty. I’m not holding it.
+
+
+Log 2: “Still warm” (found cassette, Zone 3, about 20 s)
+Whispered, close to the mic.
+
+PELL: Dana. Did you bring spare tubes?
+
+DANA: No. Why?
+
+PELL: There’s a new one in over my head. It’s warm.
+
+DANA: Warm how?
+
+PELL: Like just now.
+
+
+
+                                                                                               8/9
+A long breath. Far off, a ceiling tile settles.
+
+PELL: The old one’s down here. Somebody wiped it off first.
+
+Click.
+
+
+Log 3: “Roll call” (live radio, Zone 5, about 25 s)
+DANA: Radio check. Marty.
+
+MARTY: Here.
+
+DANA: June.
+
+JUNE: Here.
+
+DANA: Good. That’s everybody.
+
+Three seconds.
+
+PELL: Dana. There’s four of us.
+
+DANA: I’ve got three on the sheet.
+
+PELL: I signed it. You watched me sign it.
+
+Paper turns.
+
+DANA: There’s a line through one.
+
+PELL: Read me the name.
+
+Hiss.
+
+DANA: Who is this?
+
+
+
+
+                                                              9/9
+
