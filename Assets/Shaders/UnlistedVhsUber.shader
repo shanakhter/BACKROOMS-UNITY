@@ -74,33 +74,39 @@ Shader "Hidden/Unlisted/VhsUber"
                 float tear = saturate(max(_TearIntensity, ffwd * 0.75));
                 float trackingAdd = 0.0;
 
-                // Fold 2 thin moving horizontal tracking lines directly into the single pass (zero loops, no gray wash)
+                // Baseline VHS tracking roll stays whisper-subtle during normal play (zero bright horizontal streak)
                 float bandA = abs(frac(baseUv.y - t * _TrackingSpeed) - 0.5);
-                float lineA = 1.0 - smoothstep(0.0, 0.008, bandA);
-                float bandB = abs(frac(baseUv.y - t * (_TrackingSpeed * 0.47) + 0.37) - 0.5);
-                float lineB = (1.0 - smoothstep(0.0, 0.004, bandB)) * 0.65;
-                float trackBand = lineA + lineB;
+                float lineA = 1.0 - smoothstep(0.0, 0.005, bandA);
+                uv.x += lineA * 0.0006;
+                trackingAdd = lineA * _TrackingStrength * 0.06;
 
-                // Subtle analog tape pull only inside the narrow tracking lines
-                uv.x += trackBand * 0.0018 * (1.0 + tear * 2.5);
-                trackingAdd = trackBand * _TrackingStrength * 0.35;
-
-                // Authentic thin 1-3 px horizontal VHS tape tear slices & line-sync jitter (NO coarse square macroblocks!)
+                // T-105b FFWD / Glitch Burst: 1-2 localized uneven drifting tracking bands + snow strictly INSIDE band (zero repetitive white prison bars!)
                 if (tear > 0.005 || _LineJitter > 0.0002)
                 {
-                    float pxRow = floor(baseUv.y * max(_ScreenParams.y * 0.5, 180.0)); // ~2 px tall slices
+                    float pxRow = floor(baseUv.y * max(_ScreenParams.y * 0.5, 180.0));
                     float rowRand = VhsHashLite(float2(pxRow, frameT * 1.37));
 
-                    // Sparse thin horizontal sync tears during Glitch Burst / Panic / FFWD
-                    float tearMask = step(0.988 - tear * 0.20, rowRand);
-                    float tearShift = (rowRand - 0.5) * (0.045 * tear + _LineJitter * 2.0) * tearMask;
+                    // Organic uneven drift frequencies (not evenly spaced across screen)
+                    float posA = frac(t * (_TrackingSpeed * 0.90 + 0.13) + sin(t * 1.7) * 0.08);
+                    float posB = frac(t * (_TrackingSpeed * -0.43) + 0.58 + sin(t * 2.9 + 1.3) * 0.11);
+                    float halfWA = 0.014 + 0.018 * tear;
+                    float halfWB = 0.008 + 0.012 * tear;
 
-                    // Global fine line-sync shimmer
-                    float fineSync = (rowRand - 0.5) * _LineJitter * 0.35;
-                    uv.x += tearShift + fineSync;
+                    float maskA = 1.0 - smoothstep(halfWA * 0.25, halfWA, abs(frac(baseUv.y - posA + 0.5) - 0.5));
+                    float maskB = (1.0 - smoothstep(halfWB * 0.20, halfWB, abs(frac(baseUv.y - posB + 0.5) - 0.5))) * 0.70;
+                    float bandMask = saturate(maskA + maskB);
 
-                    // Subtle white/tape dropout strictly inside torn horizontal slices
-                    trackingAdd += tearMask * (0.06 + 0.10 * tear) * (0.4 + 0.6 * ffwd);
+                    // Micro horizontal jitter strictly inside the drifting tracking band(s)
+                    float bandJitter = (rowRand - 0.5) * (0.036 * tear + _LineJitter * 1.5) * bandMask;
+                    // Rare isolated UV-only sync slip (< 0.8% of rows, zero white fill!)
+                    float slipMask = step(0.992, rowRand);
+                    float slipShift = (rowRand - 0.5) * (0.045 * tear + _LineJitter * 2.0) * slipMask;
+                    uv.x += bandJitter + slipShift;
+
+                    // Broken organic tape-dropout speckles strictly inside the narrow tracking band(s)
+                    float speckX = VhsHashLite(float2(floor(baseUv.x * 320.0), pxRow) + float2(frameT * 7.3, frameT * 11.1));
+                    float dropout = bandMask * smoothstep(0.55, 0.98, speckX) * tear * 0.22;
+                    trackingAdd += dropout;
                 }
 
                 // Max 3 _BlitTexture samples (horizontal NTSC/PAL chroma fringe; 1 tap when chroma is tiny!)

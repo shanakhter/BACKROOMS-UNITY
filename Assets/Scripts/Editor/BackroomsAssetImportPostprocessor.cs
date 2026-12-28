@@ -14,6 +14,9 @@ namespace Backrooms.Editor
         private const string LiminalityTexRoot = "Assets/LiminalityPort/Textures/";
         private const string ArtRoot = "Assets/Resources/Art/";
 
+        // Bump version so cached CI Library reimports textures with ASTC 4x4 + Aniso 16 + Trilinear + mipMapBias
+        public override uint GetVersion() => 2u;
+
         private void OnPreprocessTexture()
         {
             string normPath = assetPath.Replace('\\', '/');
@@ -58,9 +61,11 @@ namespace Backrooms.Editor
                                  lowName.Contains("ground") || lowName.Contains("floor") ||
                                  lowName.Contains("wall") || lowName.Contains("ceiling") ||
                                  lowName.Contains("roof") || lowName.Contains("tile");
-            importer.anisoLevel = isArchSurface ? 8 : 2;
+            importer.anisoLevel = isArchSurface ? 16 : 4;
+            importer.filterMode = FilterMode.Trilinear;
             importer.mipmapEnabled = true;
-            importer.mipMapBias = 0f;
+            // Subtle negative mip bias keeps distant corridors & carpet crisp instead of dropping to mushy low-res mips
+            importer.mipMapBias = isArchSurface ? (isNormal ? -0.15f : -0.35f) : 0f;
             importer.streamingMipmaps = false;
             importer.isReadable = false;
 
@@ -71,8 +76,8 @@ namespace Backrooms.Editor
             android.name = "Android";
             android.overridden = true;
             android.maxTextureSize = maxSize;
-            android.format = TextureImporterFormat.ASTC_6x6;
-            android.compressionQuality = 50;
+            android.format = isArchSurface ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
+            android.compressionQuality = isArchSurface ? 100 : 50;
             android.textureCompression = TextureImporterCompression.Compressed;
             android.allowsAlphaSplitting = false;
             importer.SetPlatformTextureSettings(android);

@@ -60,7 +60,7 @@ namespace Backrooms.Editor
                 BalancedRendererPath,
                 "URP_A71_Balanced",
                 "Renderer_A71_Balanced",
-                renderScale: 0.80f,
+                renderScale: 0.90f,
                 vhsUberMaterial,
                 out balancedRd);
 
@@ -208,14 +208,14 @@ namespace Backrooms.Editor
             profile.name = "GlobalVolumeProfile";
             AssetDatabase.CreateAsset(profile, VolumeProfilePath);
 
-            // SDR Bloom calibrated so Unlit fluorescent ceiling panels (1.0, 0.98, 0.90) glow softly without milky halos on tiles
+            // T-105b SDR Bloom: threshold 0.97 + tight intensity 0.14 so ONLY the 0.99 Unlit light panel glows softly (zero tile/wall halos!)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 0.88f;
+            bloom.threshold.value = 0.97f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.34f;
+            bloom.intensity.value = 0.14f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.58f;
+            bloom.scatter.value = 0.45f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             bloom.downscale.overrideState = true;
@@ -224,12 +224,12 @@ namespace Backrooms.Editor
             bloom.maxIterations.value = 4;
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
-            // Cohesive found-footage SDR ColorGrading (restrained saturation so yellow stays eerie ochre-yellow)
+            // Cohesive found-footage SDR ColorGrading (0.0 exposure stops blowing out baked corridors!)
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.10f;
+            ca.postExposure.value = 0.0f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 4f;
+            ca.contrast.value = 2f;
             ca.saturation.overrideState = true;
             ca.saturation.value = 4f;
             AssetDatabase.AddObjectToAsset(ca, profile);
@@ -239,12 +239,12 @@ namespace Backrooms.Editor
             wb.temperature.value = -4f;
             AssetDatabase.AddObjectToAsset(wb, profile);
 
-            // Subtle camcorder barrel distortion matching Main Camera Profile 2.asset
+            // Gentle bodycam barrel curve (lowered from 0.18 -> 0.06 so distant walls stay sharp without bilinear warp blur)
             LensDistortion lens = profile.Add<LensDistortion>(true);
             lens.intensity.overrideState = true;
-            lens.intensity.value = 0.18f;
+            lens.intensity.value = 0.06f;
             lens.scale.overrideState = true;
-            lens.scale.value = 1.08f;
+            lens.scale.value = 1.02f;
             AssetDatabase.AddObjectToAsset(lens, profile);
 
             Vignette vig = profile.Add<Vignette>(true);
@@ -253,6 +253,8 @@ namespace Backrooms.Editor
             vig.smoothness.overrideState = true;
             vig.smoothness.value = 0.55f;
             AssetDatabase.AddObjectToAsset(vig, profile);
+
+            Debug.Log("[T-105b][Volume] Bloom threshold=0.97 intensity=0.14 scatter=0.45 | postExposure=0.0 contrast=2 saturation=4 temp=-4");
 
             // NOTE: Zero Tonemapping, zero DepthOfField, zero MotionBlur, zero FilmGrain (VHS Uber draws grain in 1 pass!)
             EditorUtility.SetDirty(profile);
@@ -291,6 +293,9 @@ namespace Backrooms.Editor
 
             QualitySettings.SetQualityLevel(0, true);
             QualitySettings.renderPipeline = bundle.Balanced;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            QualitySettings.lodBias = 1.5f;
+            QualitySettings.maximumLODLevel = 0;
             QualitySettings.vSyncCount = 0;
         }
 

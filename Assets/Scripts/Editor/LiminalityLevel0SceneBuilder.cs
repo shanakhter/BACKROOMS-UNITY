@@ -10,16 +10,14 @@ using Debug = UnityEngine.Debug;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// T-105 Editor Scene Builder + Real Lightmapping.Bake() pipeline:
-    /// - Emissive ceiling panels use URP/Unlit warm-white (1.0, 0.98, 0.90) with ShadowCastingMode.Off
-    ///   and ContributeGI OFF so baked shadows/lightmaps never darken them into gray squares.
-    /// - Deduplicated StaticBatch meshes are spatially chunked (64m XZ cells, whole-submesh grouping)
-    ///   with stale overlapping static-batch UV2 discarded and fresh non-overlapping UV2 unwrapped per chunk.
-    /// - Compensates Built-in 2022 -> URP 17 inverse-square light falloff (3.6x baked intensity + 1.35x range),
-    ///   raises RenderSettings to a soft warm-olive Backrooms fill + gentle ExponentialSquared fog,
-    ///   and bakes CombinedDirectional 3-bounce Progressive CPU lightmaps with Gaussian filtering (Denoiser None).
-    /// - Restrained _BumpScale (0.35-0.45), matte _Smoothness (0.10-0.18), and soft warm-aged albedo tints
-    ///   keep close-up found-footage surfaces cohesive while directional lightmaps + aniso 8 sharpen far corridors.
+    /// T-105b Editor Scene Builder + Real Lightmapping.Bake() pipeline:
+    /// - Emissive ceiling panels use URP/Unlit warm-white (0.99, 0.97, 0.89) with ShadowCastingMode.Off
+    ///   and ContributeGI OFF so baked shadows/lightmaps never darken them.
+    /// - Ceiling lights converted to downward-facing Baked Spot lights (148 deg outer / 72 deg inner, -Vector3.up)
+    ///   so adjacent ceiling tiles never blow out into white halos; intensity cut ~54% from T-105.
+    /// - NonDirectional lightmaps + 1 bounce + high samples (64/384/64) + tight 0.45m AO + ATrous edge-preserving
+    ///   filter + OpenImage CPU denoiser (guarded for Linux CI Docker support, falling back cleanly to None+ATrous).
+    /// - Preserves exact lvl0.1 wall _BaseMap binding and scale/offset with matte roughness (0.12) and ochre tint.
     /// </summary>
     public static class LiminalityLevel0SceneBuilder
     {
@@ -31,10 +29,13 @@ namespace Backrooms.Editor
         public const string LightingSettingsAssetPath = "Assets/Generated/Level0/Level0_LightingSettings.asset";
 
         private const float SpatialChunkSizeMeters = 64f;
-        private const float UrpPointIntensityMultiplier = 3.6f;
-        private const float UrpPointRangeMultiplier = 1.35f;
-        private const float UrpPointMinRange = 13.5f;
-        private const float UrpPointBounceIntensity = 1.4f;
+        private const float CeilingLightYOffset = -0.12f;
+        private const float UrpSpotIntensityMultiplier = 1.65f;
+        private const float UrpSpotRangeMultiplier = 1.15f;
+        private const float UrpSpotMinRange = 12.0f;
+        private const float UrpSpotOuterAngle = 148f;
+        private const float UrpSpotInnerAngle = 72f;
+        private const float UrpSpotBounceIntensity = 1.0f;
 
         [Serializable]
         public sealed class LayoutData
@@ -404,72 +405,77 @@ namespace Backrooms.Editor
             // Soft warm-olive ambient fill + gentle ExponentialSquared haze for distant corridors
             ApplyRenderSettings(layout.renderSettings);
 
-            // Place static Baked Lights compensated for URP 17 linear inverse-square falloff
+            // Place static downward-facing Baked Spot lights so ceiling tiles never blow out into halos
             GameObject lightRoot = new GameObject("BakedLights_lvl0_1");
             lightRoot.transform.SetParent(root.transform, false);
             int bakedLights = 0;
-            Color warmFluorescent = new Color(1.0f, 0.95f, 0.80f, 1.0f);
+            float minFinalInt = float.MaxValue;
+            float maxFinalInt = float.MinValue;
+            float minFinalRng = float.MaxValue;
+            float maxFinalRng = float.MinValue;
+            Color warmFluorescent = new Color(1.0f, 0.94f, 0.78f, 1.0f);
+            Quaternion downwardRot = Quaternion.LookRotation(Vector3.down, Vector3.forward);
             if (layout.lights != null)
             {
                 foreach (LightEntry le in layout.lights)
                 {
                     GameObject lgo = new GameObject(string.IsNullOrEmpty(le.name) ? "BakedLight" : le.name);
                     lgo.transform.SetParent(lightRoot.transform, false);
-                    lgo.transform.position = ArrToVec3(le.pos, Vector3.zero);
-                    lgo.transform.rotation = ArrToQuat(le.rot);
+                    Vector3 lPos = ArrToVec3(le.pos, Vector3.zero);
+                    lPos.y += CeilingLightYOffset;
+                    lgo.transform.position = lPos;
+                    lgo.transform.rotation = downwardRot;
 
                     Light lt = lgo.AddComponent<Light>();
-                    lt.type = le.type == 0 ? LightType.Spot : (le.type == 1 ? LightType.Directional : (le.type == 3 ? LightType.Rectangle : LightType.Point));
+                    lt.type = LightType.Spot;
                     Color rawCol = ArrToColor(le.color, Color.white);
-                    lt.color = Color.Lerp(rawCol, warmFluorescent, 0.42f);
+                    lt.color = Color.Lerp(rawCol, warmFluorescent, 0.35f);
 
                     float baseIntensity = Mathf.Max(0.05f, le.intensity);
-                    if (lt.type == LightType.Point || lt.type == LightType.Spot)
-                    {
-                        lt.intensity = baseIntensity * UrpPointIntensityMultiplier;
-                        lt.range = Mathf.Max(le.range * UrpPointRangeMultiplier, UrpPointMinRange);
-                        lt.bounceIntensity = UrpPointBounceIntensity;
-                    }
-                    else
-                    {
-                        lt.intensity = baseIntensity;
-                        lt.range = Mathf.Max(1f, le.range);
-                    }
-
-                    if (lt.type == LightType.Spot)
-                    {
-                        lt.spotAngle = Mathf.Clamp(le.spotAngle, 5f, 170f);
-                        lt.innerSpotAngle = Mathf.Clamp(le.innerSpotAngle, 1f, lt.spotAngle);
-                    }
+                    lt.intensity = baseIntensity * UrpSpotIntensityMultiplier;
+                    lt.range = Mathf.Max(le.range * UrpSpotRangeMultiplier, UrpSpotMinRange);
+                    lt.spotAngle = UrpSpotOuterAngle;
+                    lt.innerSpotAngle = UrpSpotInnerAngle;
+                    lt.bounceIntensity = UrpSpotBounceIntensity;
                     lt.lightmapBakeType = LightmapBakeType.Baked;
-                    lt.shadows = le.shadows == 0 ? LightShadows.None : LightShadows.Hard;
+                    lt.shadows = LightShadows.Hard;
+
+                    if (lt.intensity < minFinalInt) minFinalInt = lt.intensity;
+                    if (lt.intensity > maxFinalInt) maxFinalInt = lt.intensity;
+                    if (lt.range < minFinalRng) minFinalRng = lt.range;
+                    if (lt.range > maxFinalRng) maxFinalRng = lt.range;
                     bakedLights++;
                 }
+            }
+            if (bakedLights > 0)
+            {
+                Debug.Log($"[T-105b][Lights] count={bakedLights} | type=Baked Spot (downward -Y, offsetY={CeilingLightYOffset:F2}m) | outer={UrpSpotOuterAngle} | inner={UrpSpotInnerAngle} | intensity=[{minFinalInt:F2}..{maxFinalInt:F2}] | range=[{minFinalRng:F1}..{maxFinalRng:F1}] | bounce={UrpSpotBounceIntensity:F2}");
             }
 
             Vector3 bMin = ArrToVec3(layout.boundsMin, new Vector3(-20f, -2f, -20f));
             Vector3 bMax = ArrToVec3(layout.boundsMax, new Vector3(20f, 5f, 20f));
             BuildLightProbeGrid(root.transform, bMin, bMax);
 
-            // Persist scene & meshes before baking so Unity writes Lightmap .exr + dir.png + LightingData.asset next to Boot.unity
+            // Persist scene & meshes before baking so Unity writes Lightmap .exr + LightingData.asset next to Boot.unity
             AssetDatabase.SaveAssets();
             if (!string.IsNullOrEmpty(scenePath))
             {
                 UnityEditor.SceneManagement.EditorSceneManager.SaveScene(targetScene, scenePath);
             }
 
-            LightingSettings ls = CreateOrUpdateLightingSettings();
+            string denoiserSummary;
+            LightingSettings ls = CreateOrUpdateLightingSettings(out denoiserSummary);
             Lightmapping.lightingSettings = ls;
             Lightmapping.giWorkflowMode = Lightmapping.GIWorkflowMode.OnDemand;
             Lightmapping.Clear();
 
-            Debug.Log($"[T-105] Starting CombinedDirectional Progressive CPU Lightmapping.Bake() | GIStaticRenderers={staticRenderers} | bakedLights={bakedLights} | uv2Generated={uv2GenCount} | uv2Missing={uv2MissingCount} | res={ls.lightmapResolution} | bounces={ls.maxBounces} | direct={ls.directSampleCount} | indirect={ls.indirectSampleCount} ...");
+            Debug.Log($"[T-105b][Bake] Starting ProgressiveCPU Bake | mode={ls.directionalityMode} | {denoiserSummary} | filter={ls.filterTypeDirect}/{ls.filterTypeIndirect}/{ls.filterTypeAO} | bounces={ls.maxBounces} | direct={ls.directSampleCount} | indirect={ls.indirectSampleCount} | env={ls.environmentSampleCount} | res={ls.lightmapResolution} | aoMaxDist={ls.aoMaxDistance:F2} | indirectScale={ls.indirectScale:F2} | GIStaticRenderers={staticRenderers} | uv2Gen={uv2GenCount} | uv2Miss={uv2MissingCount}");
             Stopwatch sw = Stopwatch.StartNew();
             bool bakeOk = Lightmapping.Bake();
             sw.Stop();
             int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
             float bakeSecs = (float)sw.Elapsed.TotalSeconds;
-            Debug.Log($"[T-105] Lightmapping.Bake() finished (ok={bakeOk}) | lightmaps={lmCount} | mode={LightmapSettings.lightmapsMode} | elapsed={bakeSecs:F1}s");
+            Debug.Log($"[T-105b][Bake] Finished (ok={bakeOk}) | LM={lmCount} | mode={LightmapSettings.lightmapsMode} | elapsed={bakeSecs:F1}s");
 
             BuildResultStats stats = new BuildResultStats
             {
@@ -564,8 +570,8 @@ namespace Backrooms.Editor
                     if (lightMat == null) lightMat = new Material(unlit);
                     else lightMat.shader = unlit;
 
-                    // Bright evenly lit warm-white fluorescent panel (URP/Unlit guarantees shadows/lightmaps never darken it!)
-                    lightMat.SetColor("_BaseColor", new Color(1.0f, 0.98f, 0.90f, 1.0f));
+                    // Cleanest brightest rectangle on ceiling; crosses Bloom threshold 0.97 lightly while tiles never bloom
+                    lightMat.SetColor("_BaseColor", new Color(0.99f, 0.97f, 0.89f, 1.0f));
                     if (!string.IsNullOrEmpty(e.emTex))
                     {
                         Texture2D emTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.emTex}");
@@ -587,30 +593,31 @@ namespace Backrooms.Editor
                 if (mat == null) mat = new Material(chosen);
                 else mat.shader = chosen;
 
-                // Gently soften stark digital brightness/saturation into cohesive aged 1998 Backrooms tones
+                // Soften stark white/lemon raw albedos so faint Backrooms damask wallpaper reads cleanly without clipping
                 Color baseCol = ArrToColor(e.baseColor, Color.white);
                 if (isRoof)
                 {
-                    baseCol = new Color(baseCol.r * 0.90f, baseCol.g * 0.88f, baseCol.b * 0.80f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.86f, baseCol.g * 0.84f, baseCol.b * 0.76f, baseCol.a);
                 }
                 else if (isWall)
                 {
-                    baseCol = new Color(baseCol.r * 0.94f, baseCol.g * 0.91f, baseCol.b * 0.82f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.86f, baseCol.g * 0.82f, baseCol.b * 0.68f, baseCol.a);
                 }
                 else if (isCarpet)
                 {
-                    baseCol = new Color(baseCol.r * 0.92f, baseCol.g * 0.89f, baseCol.b * 0.80f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.88f, baseCol.g * 0.85f, baseCol.b * 0.76f, baseCol.a);
                 }
                 mat.SetColor("_BaseColor", baseCol);
 
-                // Matte roughness targets so dynamic flashlight never creates distracting plastic sparkle up close
-                float smooth = isCarpet || isRoof ? 0.10f : (isWall ? 0.18f : (e.metallic > 0.35f ? Mathf.Clamp(e.smoothness, 0.18f, 0.32f) : Mathf.Clamp(e.smoothness, 0.08f, 0.22f)));
+                // Matte roughness (0.08-0.14 walls/carpet/ceiling) so lighting feels velvety and never plastic
+                float smooth = isCarpet || isRoof ? 0.10f : (isWall ? 0.12f : (e.metallic > 0.35f ? Mathf.Clamp(e.smoothness, 0.18f, 0.30f) : Mathf.Clamp(e.smoothness, 0.08f, 0.18f)));
                 mat.SetFloat("_Smoothness", smooth);
                 if (chosen == lit)
                 {
                     mat.SetFloat("_Metallic", Mathf.Clamp01(e.metallic));
                 }
 
+                string boundTexName = "(none)";
                 if (!string.IsNullOrEmpty(e.mainTex))
                 {
                     Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.mainTex}");
@@ -619,24 +626,34 @@ namespace Backrooms.Editor
                         mat.SetTexture("_BaseMap", tex);
                         mat.SetTextureScale("_BaseMap", new Vector2(e.mainScaleX, e.mainScaleY));
                         mat.SetTextureOffset("_BaseMap", new Vector2(e.mainOffsetX, e.mainOffsetY));
+                        boundTexName = tex.name;
+                    }
+                    else
+                    {
+                        Debug.LogError($"[T-105b][WallMat] Missing texture asset at {TexturesDir}/{e.mainTex} for material {e.id}");
                     }
                 }
 
+                float appliedBump = 0f;
                 if (!string.IsNullOrEmpty(e.bumpTex) && !colorTexFiles.Contains(e.bumpTex))
                 {
                     Texture2D bump = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.bumpTex}");
                     if (bump != null)
                     {
                         mat.SetTexture("_BumpMap", bump);
-                        // Keep normal relief grounded (0.35-0.45 instead of crunchy 1.0-1.87 in Ref #2 where _NORMALMAP was off!)
-                        float tunedBump = isCarpet || isRoof ? 0.35f : (isWall ? 0.45f : 0.40f);
-                        mat.SetFloat("_BumpScale", tunedBump);
+                        appliedBump = isCarpet || isRoof ? 0.35f : (isWall ? 0.40f : 0.38f);
+                        mat.SetFloat("_BumpScale", appliedBump);
                         mat.EnableKeyword("_NORMALMAP");
                     }
                 }
                 else
                 {
                     mat.DisableKeyword("_NORMALMAP");
+                }
+
+                if (isWall || isRoof || isCarpet)
+                {
+                    Debug.Log($"[T-105b][Mat] {e.id} ({e.name}) | _BaseMap={boundTexName} | scale=({e.mainScaleX:F2},{e.mainScaleY:F2}) | offset=({e.mainOffsetX:F2},{e.mainOffsetY:F2}) | _Smoothness={smooth:F2} | _BumpScale={appliedBump:F2}");
                 }
 
                 mat.DisableKeyword("_EMISSION");
@@ -811,19 +828,19 @@ namespace Backrooms.Editor
 
         private static void ApplyRenderSettings(RenderSettingsData rs)
         {
-            // Gentle eerie warm-olive haze so distant corridors dissolve smoothly instead of popping flat
+            // Lighter warm-olive haze keeps distant corridors crisp and readable before fading softly at far range
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.27f, 0.25f, 0.17f, 1.0f);
-            RenderSettings.fogDensity = 0.019f;
+            RenderSettings.fogColor = new Color(0.24f, 0.22f, 0.14f, 1.0f);
+            RenderSettings.fogDensity = 0.010f;
 
-            // Soft warm-olive Backrooms ambient floor so dark alcoves stay moody instead of crushing to #000000
+            // Even warm-olive ambient base (~0.06 linear equator) keeps shadowed pillar faces smooth without crushing black
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.24f, 0.23f, 0.17f, 1.0f);
-            RenderSettings.ambientEquatorColor = new Color(0.20f, 0.19f, 0.14f, 1.0f);
-            RenderSettings.ambientGroundColor = new Color(0.14f, 0.13f, 0.09f, 1.0f);
+            RenderSettings.ambientSkyColor = new Color(0.30f, 0.28f, 0.20f, 1.0f);
+            RenderSettings.ambientEquatorColor = new Color(0.26f, 0.24f, 0.17f, 1.0f);
+            RenderSettings.ambientGroundColor = new Color(0.19f, 0.17f, 0.12f, 1.0f);
             RenderSettings.ambientIntensity = 1.0f;
-            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.28f, rs.reflectionIntensity) : 0.30f;
+            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.20f, rs.reflectionIntensity) : 0.25f;
             RenderSettings.skybox = null;
         }
 
@@ -853,7 +870,46 @@ namespace Backrooms.Editor
             lpg.probePositions = probes.ToArray();
         }
 
-        private static LightingSettings CreateOrUpdateLightingSettings()
+        private static bool HasOpenImageDenoiseSupport(out string reason)
+        {
+            if (Environment.GetEnvironmentVariable("BACKROOMS_DISABLE_OIDN") == "1")
+            {
+                reason = "disabled via BACKROOMS_DISABLE_OIDN=1";
+                return false;
+            }
+            if (Application.platform == RuntimePlatform.LinuxEditor)
+            {
+                try
+                {
+                    string cpuInfo = File.Exists("/proc/cpuinfo") ? File.ReadAllText("/proc/cpuinfo") : "";
+                    if (!cpuInfo.Contains("avx"))
+                    {
+                        reason = "CPU lacks AVX for OpenImageDenoise";
+                        return false;
+                    }
+                    string contents = EditorApplication.applicationContentsPath;
+                    string[] oidnLibs = Directory.Exists(contents)
+                        ? Directory.GetFiles(contents, "*OpenImageDenoise*", SearchOption.AllDirectories)
+                        : Array.Empty<string>();
+                    if (oidnLibs.Length == 0)
+                    {
+                        reason = "libOpenImageDenoise not found in Unity contents";
+                        return false;
+                    }
+                    reason = $"found {Path.GetFileName(oidnLibs[0])} + AVX";
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    reason = $"probe failed ({ex.Message})";
+                    return false;
+                }
+            }
+            reason = "non-Linux editor default";
+            return true;
+        }
+
+        private static LightingSettings CreateOrUpdateLightingSettings(out string denoiserSummary)
         {
             LightingSettings ls = AssetDatabase.LoadAssetAtPath<LightingSettings>(LightingSettingsAssetPath);
             if (ls == null)
@@ -865,34 +921,48 @@ namespace Backrooms.Editor
             ls.bakedGI = true;
             ls.realtimeGI = false;
             ls.lightmapper = LightingSettings.Lightmapper.ProgressiveCPU;
-            ls.directionalityMode = LightmapsMode.CombinedDirectional;
+            // NonDirectional kills wavy/bumpy normal distortion across flat walls!
+            ls.directionalityMode = LightmapsMode.NonDirectional;
             ls.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            ls.lightmapResolution = 12.0f;
+            ls.lightmapResolution = 10.0f;
             ls.lightmapMaxSize = 1024;
             ls.lightmapPadding = 4;
             ls.lightmapCompression = LightmapCompression.NormalQuality;
+
+            // Tight 0.45m contact AO grounds pillar bases & corners cleanly without muddying wall centers
             ls.ao = true;
-            ls.aoMaxDistance = 1.0f;
-            ls.aoExponentIndirect = 0.70f;
-            ls.aoExponentDirect = 0.30f;
-            ls.maxBounces = 3;
-            ls.directSampleCount = 32;
-            ls.indirectSampleCount = 128;
-            ls.environmentSampleCount = 32;
+            ls.aoMaxDistance = 0.45f;
+            ls.aoExponentIndirect = 1.0f;
+            ls.aoExponentDirect = 0.50f;
 
-            // Unity 6 Gaussian CPU filtering (zero external OIDN/OptiX denoiser so headless Linux CI never segfaults!)
+            // 1 bounce + high samples eliminates Monte Carlo camouflage/leopard-spot noise at the source
+            ls.maxBounces = 1;
+            ls.directSampleCount = 64;
+            ls.indirectSampleCount = 384;
+            ls.environmentSampleCount = 64;
+            ls.indirectScale = 0.80f;
+
+            // Edge-preserving ATrous filtering (kills Gaussian bleeding across wall seams & corners!)
+            // Note: Unity 6 maps filteringAtrousPositionSigmaDirect->IndirectSigma(0..2), Indirect->AORadius(0..5), AO->DirectSigma(0..2)
             ls.filteringMode = LightingSettings.FilterMode.Advanced;
-            ls.filterTypeDirect = LightingSettings.FilterType.Gaussian;
-            ls.filteringGaussianRadiusDirect = 2.0f;
-            ls.filterTypeIndirect = LightingSettings.FilterType.Gaussian;
-            ls.filteringGaussianRadiusIndirect = 4.0f;
-            ls.filterTypeAO = LightingSettings.FilterType.Gaussian;
-            ls.filteringGaussianRadiusAO = 2.0f;
-            ls.denoiserTypeDirect = LightingSettings.DenoiserType.None;
-            ls.denoiserTypeIndirect = LightingSettings.DenoiserType.None;
-            ls.denoiserTypeAO = LightingSettings.DenoiserType.None;
+            ls.filterTypeDirect = LightingSettings.FilterType.ATrous;
+            ls.filterTypeIndirect = LightingSettings.FilterType.ATrous;
+            ls.filterTypeAO = LightingSettings.FilterType.ATrous;
+            ls.filteringAtrousPositionSigmaDirect = 0.50f;
+            ls.filteringAtrousPositionSigmaIndirect = 1.00f;
+            ls.filteringAtrousPositionSigmaAO = 0.50f;
 
-            ls.indirectScale = 1.25f;
+            bool useOidn = HasOpenImageDenoiseSupport(out string oidnReason);
+            LightingSettings.DenoiserType chosenDenoiser = useOidn
+                ? LightingSettings.DenoiserType.OpenImage
+                : LightingSettings.DenoiserType.None;
+            ls.denoiserTypeDirect = chosenDenoiser;
+            ls.denoiserTypeIndirect = chosenDenoiser;
+            ls.denoiserTypeAO = chosenDenoiser;
+            denoiserSummary = useOidn
+                ? $"denoiser=OpenImage ({oidnReason})"
+                : $"denoiser=None fallback -> ATrous+384spp ({oidnReason})";
+
             EditorUtility.SetDirty(ls);
             return ls;
         }

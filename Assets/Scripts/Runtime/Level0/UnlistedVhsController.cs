@@ -105,21 +105,21 @@ namespace Backrooms.Runtime.Level0
         {
             if (tierIndex == 0)
             {
-                _baseGrain = 0.032f;
-                _baseChroma = 0.0010f;
-                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.045f);
+                _baseGrain = 0.030f;
+                _baseChroma = 0.0007f;
+                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.042f);
             }
             else if (tierIndex == 1)
             {
-                _baseGrain = 0.038f;
-                _baseChroma = 0.0012f;
-                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.050f);
+                _baseGrain = 0.034f;
+                _baseChroma = 0.0009f;
+                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.046f);
             }
             else
             {
-                _baseGrain = 0.044f;
-                _baseChroma = 0.0015f;
-                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.055f);
+                _baseGrain = 0.038f;
+                _baseChroma = 0.0011f;
+                if (_uberMat != null) _uberMat.SetFloat(IdScanlineStrength, 0.050f);
             }
 
             if (_uberMat != null)

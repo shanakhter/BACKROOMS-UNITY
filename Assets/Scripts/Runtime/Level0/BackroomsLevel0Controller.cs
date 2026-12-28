@@ -89,6 +89,9 @@ namespace Backrooms.Runtime.Level0
         private void Start()
         {
             QualitySettings.vSyncCount = 0;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            QualitySettings.lodBias = 1.5f;
+            QualitySettings.maximumLODLevel = 0;
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
