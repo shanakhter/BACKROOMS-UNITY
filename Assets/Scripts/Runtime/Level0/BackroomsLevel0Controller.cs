@@ -86,13 +86,20 @@ namespace Backrooms.Runtime.Level0
         private const float CrouchEyeY = 1.05f;
         private const float BaseboardH = 0.12f;
         private const float LightCullDistance = 18f;
+        private const float DefaultGameplayFov = 70f;
 
         private Level0DiagnosticsHud _hud;
         private CharacterController _controller;
         private Transform _playerTf;
+        private Transform _headMountTf;
+        private Transform _bodyCamPivotTf;
         private Transform _cameraTf;
         private Camera _cam;
+        private BodyCamMotionRig _bodyCam;
+        private CinematicZoomController _zoom;
+        private CameraDepthFocusHunt _focusHunt;
         private FlashlightRig _torch;
+        private FlashlightFlickerController _torchFlicker;
         private GameObject _hazmatInstance;
         private readonly List<GameObject> _decalObjects = new List<GameObject>();
         private readonly List<Light> _fillLights = new List<Light>();
@@ -118,8 +125,6 @@ namespace Backrooms.Runtime.Level0
         private bool _viewReady;
         private Vector2 _head, _headVel;
         private float _stepAmp = 1f, _stepSide = 1f;
-        private float _strafeRoll;
-        private float _breatheTime;
         private float _occlusionTick;
         private float _lightCullTick;
         private int _totalStaticTris;
@@ -166,6 +171,9 @@ namespace Backrooms.Runtime.Level0
                 CurrentPresetIndex = 0,
                 SsaoEnabled = false,
                 HazmatVisible = false,
+                FlickerEnabled = false,
+                TorchShadowsActive = false,
+                CurrentFov = DefaultGameplayFov,
                 CurrentRenderScale = presetBalanced != null ? presetBalanced.renderScale : 0.85f,
                 StaticRoomTris = _totalStaticTris,
                 TorchIsOn = _torch == null || _torch.IsOn
@@ -174,11 +182,14 @@ namespace Backrooms.Runtime.Level0
             _hud.OnBeamToggled += enabled => _torch?.SetBeamEnabled(enabled);
             _hud.OnSsaoToggled += OnSsaoToggleRequested;
             _hud.OnDecalsToggled += SetDecalsEnabled;
+            _hud.OnFlickerToggled += enabled => _torchFlicker?.SetFlickerActive(enabled);
+            _hud.OnFovChanged += fov => _zoom?.SetBaseFov(fov);
             _hud.OnHazmatPreviewToggled += visible =>
             {
                 if (_hazmatInstance != null) _hazmatInstance.SetActive(visible);
             };
 
+            WirePhase1CameraControllers();
             ApplyQualityPreset(0);
             Physics.SyncTransforms();
         }
@@ -217,7 +228,8 @@ namespace Backrooms.Runtime.Level0
             if (globalVolumeProfile != null)
             {
                 _globalVolume.sharedProfile = globalVolumeProfile;
-                if (globalVolumeProfile.TryGet(out _colorAdjust))
+                // Instantiate a runtime profile copy so dynamic exposure & DoF overrides never mutate assets
+                if (_globalVolume.profile.TryGet(out _colorAdjust))
                 {
                     _baseExposure = _colorAdjust.postExposure.value;
                 }
@@ -683,14 +695,27 @@ namespace Backrooms.Runtime.Level0
             _controller.slopeLimit = 45f;
             _controller.minMoveDistance = 0f;
 
+            GameObject headMount = new GameObject("HeadMount");
+            headMount.transform.SetParent(_playerTf, false);
+            headMount.transform.localPosition = new Vector3(0f, StandEyeY - 0.91f, 0f);
+            _headMountTf = headMount.transform;
+
+            // Dedicated runtime pivot owned exclusively by BodyCamMotionRig (zero fighting with pitch/height)
+            GameObject bodyCamPivot = new GameObject("BodyCamPivot");
+            bodyCamPivot.transform.SetParent(_headMountTf, false);
+            bodyCamPivot.transform.localPosition = Vector3.zero;
+            bodyCamPivot.transform.localRotation = Quaternion.identity;
+            _bodyCamPivotTf = bodyCamPivot.transform;
+
             GameObject camObj = new GameObject("PlayerCamera");
             camObj.tag = "MainCamera";
-            camObj.transform.SetParent(_playerTf, false);
-            camObj.transform.localPosition = new Vector3(0f, StandEyeY - 0.91f, 0f);
+            camObj.transform.SetParent(_bodyCamPivotTf, false);
+            camObj.transform.localPosition = Vector3.zero;
+            camObj.transform.localRotation = Quaternion.identity;
             _cam = camObj.AddComponent<Camera>();
-            _cam.nearClipPlane = 0.08f;
+            _cam.nearClipPlane = 0.06f;
             _cam.farClipPlane = 38f;
-            _cam.fieldOfView = 64f;
+            _cam.fieldOfView = DefaultGameplayFov;
             _cam.backgroundColor = RenderSettings.fogColor;
             _cam.clearFlags = CameraClearFlags.SolidColor;
             camObj.AddComponent<AudioListener>();
@@ -712,7 +737,30 @@ namespace Backrooms.Runtime.Level0
             _torch.OnExposureShiftTarget += delta => _exposureOffsetTarget = delta;
             _torch.Initialize(_cameraTf);
 
+            _torchFlicker = torchGo.AddComponent<FlashlightFlickerController>();
+            _torchFlicker.Initialize(_torch);
+
+            _bodyCam = bodyCamPivot.AddComponent<BodyCamMotionRig>();
+            _bodyCam.Initialize(_bodyCamPivotTf, _playerTf, _headMountTf, _controller);
+
             Physics.SyncTransforms();
+        }
+
+        private void WirePhase1CameraControllers()
+        {
+            if (_cameraTf == null || _cam == null) return;
+
+            _focusHunt = gameObject.AddComponent<CameraDepthFocusHunt>();
+            _zoom = gameObject.AddComponent<CinematicZoomController>();
+
+            _focusHunt.Initialize(_globalVolume, UpdateVolumeNow, () => _zoom != null && _zoom.IsZoomingOrHolding);
+            _zoom.Initialize(
+                _cam,
+                _globalVolume,
+                UpdateVolumeNow,
+                guiPos => _hud != null && _hud.IsPointOverHud(guiPos),
+                () => _focusHunt != null && _focusHunt.IsHunting);
+            _zoom.SetBaseFov(DefaultGameplayFov);
         }
 
         private void StartGlobalRoomTone()
@@ -766,9 +814,6 @@ namespace Backrooms.Runtime.Level0
             _controller.Move((_horizontalVel + Vector3.up * _verticalVel) * dt);
 
             float speed = _horizontalVel.magnitude;
-            _breatheTime += dt;
-            Vector2 swayOffset = Vector2.zero;
-
             Vector2 headTarget = Vector2.zero;
             if (_controller.isGrounded && speed > 0.15f)
             {
@@ -787,25 +832,20 @@ namespace Backrooms.Runtime.Level0
                 float arc = Mathf.Sin(_bobPhase);
                 headTarget = new Vector2(_stepSide * arc * amp * 0.8f, arc * amp);
             }
-            else
-            {
-                headTarget.y = Mathf.Sin(_breatheTime * 1.15f) * 0.008f + (Mathf.PerlinNoise(_breatheTime * 0.3f, 5f) - 0.5f) * 0.012f;
-            }
 
             // Damped spring: the head has mass, so it lags, overshoots a little and settles.
             float h = Mathf.Min(dt, 0.04f);
             _headVel += ((headTarget - _head) * 140f - _headVel * 17f) * h;
             _head += _headVel * h;
-            swayOffset = _head;
+            Vector2 swayOffset = _head;
 
-            _strafeRoll = Mathf.Lerp(_strafeRoll, -cmd.MoveAxes.x * 1.2f, 1f - Mathf.Exp(-8f * dt));
-            _cameraTf.localPosition = new Vector3(swayOffset.x, (_currentEyeY - 0.91f) + swayOffset.y, 0f);
-            // Slow handheld drift, so the camera is never perfectly still.
-            float t = Time.time * 0.35f;
-            float driftPitch = (Mathf.PerlinNoise(t, 0.3f) - 0.5f) * 0.9f;
-            float driftYaw = (Mathf.PerlinNoise(0.7f, t) - 0.5f) * 0.9f;
-            float driftRoll = (Mathf.PerlinNoise(t, t) - 0.5f) * 0.7f;
-            _cameraTf.localRotation = Quaternion.Euler(_viewPitch + driftPitch, driftYaw, _strafeRoll + driftRoll);
+            if (_headMountTf != null)
+            {
+                _headMountTf.localPosition = new Vector3(0f, _currentEyeY - (_controller.height * 0.5f), 0f);
+                _headMountTf.localRotation = Quaternion.Euler(_viewPitch, 0f, 0f);
+            }
+
+            _bodyCam?.SetMotionState(_controller.velocity, cmd.MoveAxes.sqrMagnitude > 0.01f, _controller.isGrounded, swayOffset);
 
             _torch?.Tick(dt, swayOffset * 0.30f);
 
@@ -911,6 +951,11 @@ namespace Backrooms.Runtime.Level0
             if (idx == 1 && presetHigh != null) target = presetHigh;
             else if (idx == 2 && presetUltra != null) target = presetUltra;
 
+            bool highTier = idx >= 1;
+            _torch?.SetShadowsEnabled(highTier);
+            _zoom?.SetDepthOfFieldAllowed(highTier);
+            _focusHunt?.SetAllowed(highTier);
+
             if (target != null)
             {
                 QualitySettings.renderPipeline = target;
@@ -919,7 +964,8 @@ namespace Backrooms.Runtime.Level0
                 {
                     _hud.CurrentPresetIndex = idx;
                     _hud.CurrentRenderScale = target.renderScale;
-                    _hud.SsaoEnabled = idx >= 1;
+                    _hud.SsaoEnabled = highTier;
+                    _hud.TorchShadowsActive = highTier;
                 }
             }
             UpdateVolumeNow();

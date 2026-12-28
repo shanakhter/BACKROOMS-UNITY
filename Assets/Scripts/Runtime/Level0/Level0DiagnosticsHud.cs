@@ -26,6 +26,11 @@ namespace Backrooms.Runtime.Level0
         public event Action<bool> OnSsaoToggled;
         public event Action<bool> OnDecalsToggled;
         public event Action<bool> OnHazmatPreviewToggled;
+        public event Action<bool> OnFlickerToggled;
+        public event Action<float> OnFovChanged;
+
+        public const float MinFov = 64f;
+        public const float MaxFov = 75f;
 
         public bool ShowDiagnostics = false;
         public bool ShowChrome = true;
@@ -35,6 +40,9 @@ namespace Backrooms.Runtime.Level0
         public bool DecalsEnabled = true;
         public bool TorchIsOn = true;
         public bool HazmatVisible = false;
+        public bool FlickerEnabled = false;
+        public bool TorchShadowsActive = false;
+        public float CurrentFov = 70f;
         public float CurrentRenderScale = 0.85f;
         public int StaticRoomTris;
 
@@ -44,6 +52,7 @@ namespace Backrooms.Runtime.Level0
         private Vector2 _moveCurrent;
         private int _lookFingerId = -1;
         private Vector2 _lastLookPos;
+        private int _fovFingerId = -1;
 
         private bool _crouchActive;
         private bool _sprintActive;
@@ -59,7 +68,11 @@ namespace Backrooms.Runtime.Level0
         private Rect _hudToggleBtn;
         private Rect _panelRect;
         private Rect[] _presetRects = new Rect[3];
-        private Rect[] _toggleRects = new Rect[5];
+        private Rect[] _toggleRects = new Rect[6];
+        private Rect _fovLabelRect;
+        private Rect _fovMinusRect;
+        private Rect _fovTrackRect;
+        private Rect _fovPlusRect;
 
         private GUIStyle _btnStyle;
         private GUIStyle _btnActiveStyle;
@@ -126,7 +139,7 @@ namespace Backrooms.Runtime.Level0
             _sprintBtn = new Rect(rightX - bw, bottomY - bh, bw, bh);
 
             float pw = 420f * _uiScale;
-            float ph = 310f * _uiScale;
+            float ph = 356f * _uiScale;
             _panelRect = new Rect(leftX, topY + 52f * _uiScale, pw, ph);
 
             float px = _panelRect.x + 12f * _uiScale;
@@ -140,12 +153,33 @@ namespace Backrooms.Runtime.Level0
 
             float ty = py + 48f * _uiScale;
             float tbw = (pw - 32f * _uiScale) / 2f;
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
                 int col = i % 2;
                 int row = i / 2;
                 _toggleRects[i] = new Rect(px + col * (tbw + 8f * _uiScale), ty + row * (pbh + 6f * _uiScale), tbw, pbh);
             }
+
+            float fy = ty + 3 * (pbh + 6f * _uiScale) + 6f * _uiScale;
+            float lblW = 92f * _uiScale;
+            float stepW = 40f * _uiScale;
+            float gapF = 6f * _uiScale;
+            _fovLabelRect = new Rect(px, fy, lblW, 38f * _uiScale);
+            _fovMinusRect = new Rect(_fovLabelRect.xMax + gapF, fy, stepW, 38f * _uiScale);
+            _fovPlusRect = new Rect(_panelRect.xMax - 12f * _uiScale - stepW, fy, stepW, 38f * _uiScale);
+            _fovTrackRect = new Rect(_fovMinusRect.xMax + gapF, fy, _fovPlusRect.xMin - _fovMinusRect.xMax - gapF * 2f, 38f * _uiScale);
+        }
+
+        /// <summary>
+        /// Returns true if a GUI-space point (y measured from top) lands on any active HUD button or open panel.
+        /// Used by CinematicZoomController to avoid triggering zoom while tapping UI.
+        /// </summary>
+        public bool IsPointOverHud(Vector2 guiPos)
+        {
+            if (_statsBtn.Contains(guiPos) || _hudToggleBtn.Contains(guiPos)) return true;
+            if (ShowChrome && (_torchBtn.Contains(guiPos) || _crouchBtn.Contains(guiPos) || _sprintBtn.Contains(guiPos))) return true;
+            if (ShowDiagnostics && _panelRect.Contains(guiPos)) return true;
+            return false;
         }
 
         public TouchCommandState Sample(float rawDt)
@@ -165,6 +199,7 @@ namespace Backrooms.Runtime.Level0
             {
                 _moveFingerId = -1;
                 _lookFingerId = -1;
+                _fovFingerId = -1;
             }
 
             for (int i = 0; i < UnityEngine.Input.touchCount; i++)
@@ -174,6 +209,13 @@ namespace Backrooms.Runtime.Level0
 
                 if (t.phase == TouchPhase.Began)
                 {
+                    if (ShowDiagnostics && _fovTrackRect.Contains(guiPos))
+                    {
+                        _fovFingerId = t.fingerId;
+                        ApplyFovFromGuiX(guiPos.x);
+                        continue;
+                    }
+
                     if (HandleButtonTap(guiPos))
                     {
                         continue;
@@ -193,7 +235,11 @@ namespace Backrooms.Runtime.Level0
                 }
                 else if (t.phase == TouchPhase.Moved || t.phase == TouchPhase.Stationary)
                 {
-                    if (t.fingerId == _moveFingerId) _moveCurrent = t.position;
+                    if (t.fingerId == _fovFingerId)
+                    {
+                        ApplyFovFromGuiX(guiPos.x);
+                    }
+                    else if (t.fingerId == _moveFingerId) _moveCurrent = t.position;
                     else if (t.fingerId == _lookFingerId)
                     {
                         lookDelta += (t.position - _lastLookPos) * LookSensitivity;
@@ -202,7 +248,8 @@ namespace Backrooms.Runtime.Level0
                 }
                 else if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
                 {
-                    if (t.fingerId == _moveFingerId) _moveFingerId = -1;
+                    if (t.fingerId == _fovFingerId) _fovFingerId = -1;
+                    else if (t.fingerId == _moveFingerId) _moveFingerId = -1;
                     else if (t.fingerId == _lookFingerId) _lookFingerId = -1;
                 }
             }
@@ -307,10 +354,47 @@ namespace Backrooms.Runtime.Level0
                     OnHazmatPreviewToggled?.Invoke(HazmatVisible);
                     return true;
                 }
+                if (_toggleRects[5].Contains(guiPos))
+                {
+                    FlickerEnabled = !FlickerEnabled;
+                    OnFlickerToggled?.Invoke(FlickerEnabled);
+                    return true;
+                }
+                if (_fovMinusRect.Contains(guiPos))
+                {
+                    SetFovInternal(CurrentFov - 1f);
+                    return true;
+                }
+                if (_fovPlusRect.Contains(guiPos))
+                {
+                    SetFovInternal(CurrentFov + 1f);
+                    return true;
+                }
+                if (_fovTrackRect.Contains(guiPos))
+                {
+                    ApplyFovFromGuiX(guiPos.x);
+                    return true;
+                }
                 return true;
             }
 
             return false;
+        }
+
+        private void ApplyFovFromGuiX(float guiX)
+        {
+            float t = Mathf.Clamp01((guiX - _fovTrackRect.xMin) / Mathf.Max(1f, _fovTrackRect.width));
+            SetFovInternal(Mathf.Lerp(MinFov, MaxFov, t));
+        }
+
+        private void SetFovInternal(float value)
+        {
+            float clamped = Mathf.Round(Mathf.Clamp(value, MinFov, MaxFov));
+            if (Mathf.Abs(clamped - CurrentFov) > 0.01f)
+            {
+                CurrentFov = clamped;
+                OnFovChanged?.Invoke(CurrentFov);
+            }
         }
 
         public void Render(Vector3 playerPos, bool grounded)
@@ -360,7 +444,7 @@ namespace Backrooms.Runtime.Level0
                 long tris = _trisRec.Valid && _trisRec.LastValue > 0 ? _trisRec.LastValue : StaticRoomTris;
 
                 string text =
-                    $"FPS: {_smoothedFps:F1}  ({_frameMs:F1} ms)   Scale: {CurrentRenderScale:F2}x\n" +
+                    $"FPS: {_smoothedFps:F1}  ({_frameMs:F1} ms)   Scale: {CurrentRenderScale:F2}x   Shd: {(TorchShadowsActive ? "ON" : "OFF")}\n" +
                     $"Draws: {(draws >= 0 ? draws.ToString() : "n/a")}  |  SetPass: {(setPass >= 0 ? setPass.ToString() : "n/a")}  |  RAM: {ramMb} MB\n" +
                     $"Tris: {tris:N0}   Pos: ({playerPos.x:F1}, {playerPos.y:F2}, {playerPos.z:F1})  Gnd: {(grounded ? "Y" : "N")}";
 
@@ -375,7 +459,43 @@ namespace Backrooms.Runtime.Level0
                 DrawBtn(_toggleRects[2], DecalsEnabled ? "Decals: ON" : "Decals: OFF", DecalsEnabled);
                 DrawBtn(_toggleRects[3], TorchIsOn ? "Torch: ON" : "Torch: OFF", TorchIsOn);
                 DrawBtn(_toggleRects[4], HazmatVisible ? "Hazmat: ON" : "Hazmat: OFF", HazmatVisible);
+                DrawBtn(_toggleRects[5], FlickerEnabled ? "Flicker: ON" : "Flicker: OFF", FlickerEnabled);
+
+                DrawFovControl();
             }
+        }
+
+        private void DrawFovControl()
+        {
+            GUI.Label(_fovLabelRect, $"FOV: {Mathf.RoundToInt(CurrentFov)}°", _statStyle);
+            DrawBtn(_fovMinusRect, "-", false);
+            DrawBtn(_fovPlusRect, "+", false);
+
+            Color prev = GUI.color;
+            GUI.color = new Color(0.16f, 0.16f, 0.14f, 0.90f);
+            float barH = 12f * _uiScale;
+            Rect barRect = new Rect(_fovTrackRect.x, _fovTrackRect.center.y - barH * 0.5f, _fovTrackRect.width, barH);
+            GUI.DrawTexture(barRect, _whiteTex);
+
+            float t = Mathf.InverseLerp(MinFov, MaxFov, CurrentFov);
+            GUI.color = new Color(0.82f, 0.72f, 0.34f, 0.95f);
+            GUI.DrawTexture(new Rect(barRect.x, barRect.y, barRect.width * t, barRect.height), _whiteTex);
+
+            float thumbW = 16f * _uiScale;
+            float thumbH = 28f * _uiScale;
+            float thumbX = Mathf.Lerp(barRect.x, barRect.xMax, t) - thumbW * 0.5f;
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(thumbX, _fovTrackRect.center.y - thumbH * 0.5f, thumbW, thumbH), _whiteTex);
+            GUI.color = prev;
+
+#if !UNITY_ANDROID || UNITY_EDITOR
+            Event e = Event.current;
+            if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && _fovTrackRect.Contains(e.mousePosition))
+            {
+                ApplyFovFromGuiX(e.mousePosition.x);
+                e.Use();
+            }
+#endif
         }
 
         private void DrawBtn(Rect r, string label, bool active)

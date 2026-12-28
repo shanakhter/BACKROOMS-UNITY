@@ -11,9 +11,9 @@ namespace Backrooms.Editor
     /// <summary>
     /// Phase 1.1 / T-101 URP Forward+ quality presets tuned for Samsung Galaxy A71 4G (Adreno 618):
     /// - A71_Balanced (DEFAULT): Forward+, 0.85x, NO Depth prepass (SSAO OFF, no DecalFeature),
-    ///   1 shadow-casting light (Flashlight SpotLight, 512-1024px, 16m, 1 cascade).
-    /// - A71_High: Forward+, 1.0x, Half-Res SSAO ON, 1024px shadows.
-    /// - Showcase_Ultra: Forward+, 1.0x, High SSAO + ScreenSpace DecalFeature, 2048px shadows.
+    ///   additional-light shadows OFF + 512px cookie atlas to hit 60 FPS on Adreno 618.
+    /// - A71_High: Forward+, 1.0x, Half-Res SSAO ON, 1024px additional-light shadows ON.
+    /// - Showcase_Ultra: Forward+, 1.0x, High SSAO + ScreenSpace DecalFeature, 2048px shadows ON.
     /// Global Volume includes found-footage camcorder optics (ACES, Contrast +14, Saturation -8,
     /// Bloom Threshold 0.95 / Intensity 0.28 / Scatter 0.68, Chromatic Aberration 0.07, FilmGrain 0.16).
     /// </summary>
@@ -42,7 +42,7 @@ namespace Backrooms.Editor
             Directory.CreateDirectory(UrpDir);
 
             UrpPresetBundle bundle;
-            // Balanced: zero DepthNormals prepass (SSAO OFF, offset-quad decals instead of ScreenSpace DecalFeature)
+            // Balanced: zero DepthNormals prepass, zero additional-light shadow pass, 512px cookie atlas
             bundle.Balanced = CreateOrUpdatePreset(
                 BalancedAssetPath,
                 BalancedRendererPath,
@@ -51,6 +51,8 @@ namespace Backrooms.Editor
                 renderScale: 0.85f,
                 shadowResolution: 512,
                 additionalShadowRes: 512,
+                additionalCookieRes: 512,
+                enableAdditionalLightShadows: false,
                 shadowDistance: 16f,
                 shadowCascades: 1,
                 enableDepthTexture: false,
@@ -61,7 +63,7 @@ namespace Backrooms.Editor
                 ssaoQualityLevel: 0,
                 useDecalFeature: false);
 
-            // High: native 1.0x + half-res SSAO ON
+            // High: native 1.0x + half-res SSAO ON + flashlight soft shadows
             bundle.High = CreateOrUpdatePreset(
                 HighAssetPath,
                 HighRendererPath,
@@ -70,6 +72,8 @@ namespace Backrooms.Editor
                 renderScale: 1.0f,
                 shadowResolution: 1024,
                 additionalShadowRes: 1024,
+                additionalCookieRes: 512,
+                enableAdditionalLightShadows: true,
                 shadowDistance: 20f,
                 shadowCascades: 1,
                 enableDepthTexture: true,
@@ -89,6 +93,8 @@ namespace Backrooms.Editor
                 renderScale: 1.0f,
                 shadowResolution: 2048,
                 additionalShadowRes: 2048,
+                additionalCookieRes: 1024,
+                enableAdditionalLightShadows: true,
                 shadowDistance: 26f,
                 shadowCascades: 2,
                 enableDepthTexture: true,
@@ -107,7 +113,7 @@ namespace Backrooms.Editor
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            Debug.Log("[Backrooms: Unlisted] T-101 URP Forward+ presets built (Balanced: 0.85x, NO Depth prepass, SSAO OFF, 1 shadow SpotLight).");
+            Debug.Log("[Backrooms: Unlisted] Phase 1 URP Forward+ presets built (Balanced: 0.85x, NO Depth prepass, SSAO OFF, AdditionalLightShadows OFF, Cookie 512px).");
             return bundle;
         }
 
@@ -119,6 +125,8 @@ namespace Backrooms.Editor
             float renderScale,
             int shadowResolution,
             int additionalShadowRes,
+            int additionalCookieRes,
+            bool enableAdditionalLightShadows,
             float shadowDistance,
             int shadowCascades,
             bool enableDepthTexture,
@@ -172,13 +180,13 @@ namespace Backrooms.Editor
             SetBoolProp(so, "m_MainLightShadowsSupported", true);
             SetIntProp(so, "m_MainLightShadowmapResolution", shadowResolution);
             SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // PerPixel (Forward+ clustered)
-            // CRITICAL: Tactical Flashlight is a SpotLight (Additional Light) — enable shadow map!
-            SetBoolProp(so, "m_AdditionalLightShadowsSupported", true);
+            // Flashlight shadow pass enabled on High/Ultra only; disabled on A71_Balanced for 60 FPS headroom
+            SetBoolProp(so, "m_AdditionalLightShadowsSupported", enableAdditionalLightShadows);
             SetIntProp(so, "m_AdditionalLightsShadowmapResolution", additionalShadowRes);
             SetIntProp(so, "m_AdditionalLightsShadowResolutionTierLow", 512);
             SetIntProp(so, "m_AdditionalLightsShadowResolutionTierMedium", 1024);
             SetIntProp(so, "m_AdditionalLightsShadowResolutionTierHigh", Mathf.Max(1024, additionalShadowRes));
-            SetIntProp(so, "m_AdditionalLightsCookieResolution", 1024);
+            SetIntProp(so, "m_AdditionalLightsCookieResolution", additionalCookieRes);
             SetIntProp(so, "m_SoftShadowQuality", shadowResolution <= 512 ? 1 : 2); // Low/Medium PCF
             SetIntProp(so, "m_VolumeFrameworkUpdateMode", 1); // ViaScripting
             SetBoolProp(so, "m_EnableLODCrossFade", false);

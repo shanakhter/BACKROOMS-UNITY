@@ -23,16 +23,17 @@ namespace Backrooms.Runtime.Level0
         public Material dustMoteMaterial;
         public AudioClip toggleClickClip;
 
-        [Header("Behavior Tuning")]
-        public Vector3 hipLocalOffset = new Vector3(0.17f, -0.17f, 0.34f);
-        public Vector3 hipLocalEuler = new Vector3(0f, -2.5f, 0f);
+        [Header("Behavior Tuning (Aligned with Verified FlashlightBodyCamFollow)")]
+        public Vector3 hipLocalOffset = new Vector3(0.19f, -0.21f, 0.35f);
+        public Vector3 hipLocalEuler = new Vector3(3f, -1.5f, 0f);
         public float followPosSpeed = 12f;
-        public float followRotSpeed = 10f;
+        public float followRotSpeed = 6f;
         public float wallPullbackDistance = 0.50f;
         public LayerMask wallMask = ~0;
 
         public bool IsOn { get; private set; } = true;
         public bool BeamEnabled { get; private set; } = true;
+        public bool ShadowsEnabled { get; private set; } = false;
 
         private Transform _cameraTf;
         private Transform _swayPivot;
@@ -48,6 +49,11 @@ namespace Backrooms.Runtime.Level0
         private float _recoilDip;
         private float _ledRamp = 1f;
         private const float MaxIntensity = 4.2f;
+        private const float BaseRange = 22f;
+        private float _flickerIntensityMult = 1f;
+        private float _flickerRangeOverride = -1f;
+        private bool _flickerForceOff;
+        private bool _lastEffectiveLit = true;
         private float _pullback;
 
         private static Texture2D _opticalCookie;
@@ -124,11 +130,11 @@ namespace Backrooms.Runtime.Level0
             _spotLight.type = LightType.Spot;
             _spotLight.color = new Color(1.0f, 0.953f, 0.863f); // #FFF3DC ~4800K
             _spotLight.intensity = MaxIntensity;
-            _spotLight.range = 22f;
+            _spotLight.range = BaseRange;
             _spotLight.innerSpotAngle = 18f;
             _spotLight.spotAngle = 46f;
             _spotLight.renderMode = LightRenderMode.ForcePixel;
-            _spotLight.shadows = LightShadows.Soft;
+            _spotLight.shadows = ShadowsEnabled ? LightShadows.Soft : LightShadows.None;
             _spotLight.shadowResolution = UnityEngine.Rendering.LightShadowResolution.FromQualitySettings;
             _spotLight.shadowBias = 0.02f;
             _spotLight.shadowNormalBias = 0.28f;
@@ -168,12 +174,35 @@ namespace Backrooms.Runtime.Level0
         public void SetBeamEnabled(bool enabled)
         {
             BeamEnabled = enabled;
-            if (_volumetricCone != null) _volumetricCone.SetActive(IsOn && BeamEnabled);
+            bool lit = IsOn && !_flickerForceOff;
+            if (_volumetricCone != null) _volumetricCone.SetActive(lit && BeamEnabled);
             if (_dustMotes != null)
             {
                 var em = _dustMotes.emission;
-                em.enabled = IsOn && BeamEnabled;
+                em.enabled = lit && BeamEnabled;
                 if (!em.enabled) _dustMotes.Clear();
+            }
+        }
+
+        public void SetShadowsEnabled(bool enabled)
+        {
+            ShadowsEnabled = enabled;
+            if (_spotLight != null)
+            {
+                _spotLight.shadows = enabled ? LightShadows.Soft : LightShadows.None;
+            }
+        }
+
+        public void SetFlickerModulators(float intensityMult, float rangeOverride, bool forceOff)
+        {
+            _flickerIntensityMult = Mathf.Max(0f, intensityMult);
+            _flickerRangeOverride = rangeOverride;
+            _flickerForceOff = forceOff;
+            bool effectiveLit = IsOn && !_flickerForceOff && _flickerIntensityMult > 0.05f;
+            if (effectiveLit != _lastEffectiveLit)
+            {
+                _lastEffectiveLit = effectiveLit;
+                ApplyVisualLitState(effectiveLit);
             }
         }
 
@@ -204,27 +233,36 @@ namespace Backrooms.Runtime.Level0
             _swayPivot.localPosition = _targetOffset;
             _swayPivot.localRotation = Quaternion.Euler(hipLocalEuler) * localLag * Quaternion.Euler(_recoilDip * 4.5f, -_pullback * 7f, 0f);
 
-            float targetRamp = IsOn ? 1f : 0f;
+            float targetRamp = (IsOn && !_flickerForceOff) ? 1f : 0f;
             _ledRamp = Mathf.Lerp(_ledRamp, targetRamp, 1f - Mathf.Exp(-24f * dt));
             if (_spotLight != null)
             {
-                _spotLight.enabled = _ledRamp > 0.02f;
-                _spotLight.intensity = MaxIntensity * _ledRamp;
+                float finalIntensity = MaxIntensity * _ledRamp * _flickerIntensityMult;
+                _spotLight.intensity = finalIntensity;
+                _spotLight.range = _flickerRangeOverride > 0.1f ? _flickerRangeOverride : BaseRange;
+                _spotLight.enabled = _ledRamp > 0.02f && !_flickerForceOff && finalIntensity > 0.01f;
             }
         }
 
         private void ApplyActiveState(bool immediate)
         {
-            if (immediate) _ledRamp = IsOn ? 1f : 0f;
+            bool effectiveLit = IsOn && !_flickerForceOff;
+            if (immediate) _ledRamp = effectiveLit ? 1f : 0f;
+            _lastEffectiveLit = effectiveLit;
+            ApplyVisualLitState(effectiveLit);
+        }
+
+        private void ApplyVisualLitState(bool lit)
+        {
             if (_lensMat != null)
             {
-                _lensMat.SetColor("_BaseColor", IsOn ? new Color(1.0f, 0.96f, 0.88f) : new Color(0.12f, 0.12f, 0.13f));
+                _lensMat.SetColor("_BaseColor", lit ? new Color(1.0f, 0.96f, 0.88f) : new Color(0.12f, 0.12f, 0.13f));
             }
-            if (_volumetricCone != null) _volumetricCone.SetActive(IsOn && BeamEnabled);
+            if (_volumetricCone != null) _volumetricCone.SetActive(lit && BeamEnabled);
             if (_dustMotes != null)
             {
                 var em = _dustMotes.emission;
-                em.enabled = IsOn && BeamEnabled;
+                em.enabled = lit && BeamEnabled;
                 if (em.enabled) _dustMotes.Play();
                 else _dustMotes.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }

@@ -23,7 +23,7 @@ namespace Backrooms.Editor
     /// - Decimates Flashlight GLB + Sampler troffers/outlets/props via UnityMeshSimplifier.
     /// - Runs HazmatOptimizer (~18k / ~8k / ~3.5k LODs).
     /// - Wires 100% OfficeCeiling001 (no black borders, BumpScale 1.35), aged #2D251C baseboard PBR,
-    ///   sharp Yasu wallpaper/carpet (1.35m carpet UV, BumpScale 1.35, Parallax 0.02),
+    ///   sharp Yasu wallpaper/carpet (1.35m carpet UV, BumpScale 1.45, Parallax OFF for A71 60 FPS),
     ///   soft 0.1ms CornerAO strips, and HDR emissive troffer diffusers (2.7x).
     /// </summary>
     public static class HeadlessAndroidBuilder
@@ -62,7 +62,7 @@ namespace Backrooms.Editor
                 // Real URP PBR Materials (100% OfficeCeiling001 + sharp Yasu wallpaper/carpet + #2D251C baseboards!)
                 Material wallpaperMain = BuildUrpLitMat("M_L0_Wallpaper.mat", "Assets/Resources/Art/Sector01/L0_Wallpaper", bumpScale: 1.15f, smoothness: 1.0f, parallax: 0.0f);
                 Material wallpaperAlt = BuildUrpLitMat("M_L0_WallpaperAlt.mat", "Assets/Resources/Art/Sector01/L0_WallpaperAlt", bumpScale: 1.15f, smoothness: 1.0f, parallax: 0.0f);
-                Material carpet = BuildUrpLitMat("M_L0_Carpet.mat", "Assets/Resources/Art/Sector01/L0_Carpet", bumpScale: 1.35f, smoothness: 1.0f, parallax: 0.02f, tileScale: new Vector2(21f, 21f));
+                Material carpet = BuildUrpLitMat("M_L0_Carpet.mat", "Assets/Resources/Art/Sector01/L0_Carpet", bumpScale: 1.45f, smoothness: 1.0f, parallax: 0.0f, tileScale: new Vector2(21f, 21f));
                 Material ceilingOffice = BuildUrpLitMat("M_L0_CeilingOffice.mat", "Assets/Resources/Art/Sector01/L0_CeilingOffice", bumpScale: 1.35f, smoothness: 1.0f, parallax: 0.0f);
                 Material baseboard = BuildUrpLitMat("M_L0_Baseboard.mat", "Assets/Resources/Art/Sector01/L0_Baseboard", bumpScale: 0.90f, smoothness: 1.0f, parallax: 0.0f);
 
@@ -85,7 +85,7 @@ namespace Backrooms.Editor
                 Material vcr = BuildUrpLitMat("M_VCR_Dirty.mat", "Assets/Resources/Art/Sector01/Props/Electronics_VCR_dirty", 1.0f, 1.0f, 0f);
                 Material smoke = BuildUrpLitMat("M_SmokeDetector.mat", "Assets/Resources/Art/Sector01/Props/Outlets/Overhead_CeilSmokeDetector_abandoned", 1.0f, 1.0f, 0f);
 
-                Material torchMat = BuildUrpLitMat("M_TacticalFlashlight.mat", "Assets/Resources/Art/Player/Flashlight/Flashlight", 1.0f, 1.0f, 0f);
+                Material torchMat = BuildUrpLitMat("M_TacticalFlashlight.mat", "Assets/Resources/Art/Player/Flashlight/Flashlight", 1.0f, 1.0f, 0f, baseColor: new Color(1.60f, 1.56f, 1.50f));
 
                 // Explicit Resources FX materials (guaranteed NEVER stripped in CI!)
                 Material beamMat = BuildResourcesBeamMat($"{ResMatsDir}/FX_VolumetricBeamCone.mat");
@@ -337,7 +337,7 @@ namespace Backrooms.Editor
             return list.ToArray();
         }
 
-        private static Material BuildUrpLitMat(string fileName, string texPrefix, float bumpScale, float smoothness, float parallax, Vector2? tileScale = null)
+        private static Material BuildUrpLitMat(string fileName, string texPrefix, float bumpScale, float smoothness, float parallax, Vector2? tileScale = null, Color? baseColor = null)
         {
             string path = $"{MatsDir}/{fileName}";
             Shader sh = Shader.Find("Universal Render Pipeline/Lit");
@@ -345,7 +345,7 @@ namespace Backrooms.Editor
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) mat = new Material(sh);
             mat.shader = sh;
-            mat.SetColor("_BaseColor", Color.white);
+            mat.SetColor("_BaseColor", baseColor ?? Color.white);
             mat.SetFloat("_Smoothness", smoothness);
             mat.SetFloat("_Metallic", 0f);
 
@@ -372,6 +372,12 @@ namespace Backrooms.Editor
                 mat.SetTexture("_ParallaxMap", height);
                 mat.SetFloat("_Parallax", parallax);
                 mat.EnableKeyword("_PARALLAXMAP");
+            }
+            else
+            {
+                mat.DisableKeyword("_PARALLAXMAP");
+                mat.SetTexture("_ParallaxMap", null);
+                mat.SetFloat("_Parallax", 0f);
             }
             mat.enableInstancing = true;
             SaveMat(mat, path);
