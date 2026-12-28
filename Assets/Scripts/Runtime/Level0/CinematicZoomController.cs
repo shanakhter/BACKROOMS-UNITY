@@ -1,15 +1,12 @@
 using System;
 using UnityEngine;
-using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 namespace Backrooms.Runtime.Level0
 {
     /// <summary>
-    /// Clean-room URP 17 double-tap-and-hold cinematic camcorder zoom modeled on verified
-    /// Backrooms: Liminality DoubleTapHoldCinematicZoomPP specs.
-    /// Syncs dynamically to the Settings FOV slider (default 70 deg, range 64-75 deg),
-    /// skips touches over HUD elements, and gates Bokeh DoF off on A71_Balanced.
+    /// T-104 clean-room double-tap-and-hold cinematic FOV zoom (DoubleTapHoldCinematicZoomPP).
+    /// DepthOfField is intentionally stripped so URP 17 never spawns a DepthNormals prepass on A71.
+    /// Syncs live to the 64-75 deg FOV slider (locked default 70 deg) and ignores HUD touches.
     /// </summary>
     public sealed class CinematicZoomController : MonoBehaviour
     {
@@ -25,18 +22,6 @@ namespace Backrooms.Runtime.Level0
         public float zoomDuration = 0.8f;
         public float returnDuration = 1.0f;
 
-        [Header("Depth of Field (High/Ultra Only)")]
-        public bool useDepthOfField = true;
-        public float normalFocusDistance = 3.5f;
-        public float normalAperture = 5.6f;
-        public float normalFocalLength = 50f;
-        public float zoomStartFocusDistance = 0.7f;
-        public float zoomStartAperture = 1.0f;
-        public float zoomEndFocusDistance = 8.0f;
-        public float zoomEndAperture = 4.5f;
-        public float zoomFocalLength = 85f;
-        public float focusRecoverStart = 0.8f;
-
         [Header("Optional Audio")]
         public AudioSource zoomInAudioSource;
         public AudioSource zoomOutAudioSource;
@@ -44,16 +29,9 @@ namespace Backrooms.Runtime.Level0
         public float soundFadeOutStartNormalized = 0.65f;
 
         public bool IsZoomingOrHolding => _isHoldingZoom || _zoomProgress > 0.001f;
-        public float ZoomProgress => _zoomProgress;
 
         private Camera _cam;
-        private Volume _volume;
-        private DepthOfField _dof;
-        private Action _onVolumeDirty;
         private Func<Vector2, bool> _isGuiPointBlocked;
-        private Func<bool> _isFocusHuntActive;
-
-        private bool _dofAllowed;
         private bool _isHoldingZoom;
         private int _holdFingerId = -1;
         private float _lastTapTime = -10f;
@@ -62,28 +40,10 @@ namespace Backrooms.Runtime.Level0
         private float _zoomProgress;
         private bool _wasHolding;
 
-        public void Initialize(
-            Camera targetCamera,
-            Volume runtimeVolume,
-            Action onVolumeDirty,
-            Func<Vector2, bool> isGuiPointBlocked,
-            Func<bool> isFocusHuntActive = null)
+        public void Initialize(Camera targetCamera, Func<Vector2, bool> isGuiPointBlocked)
         {
             _cam = targetCamera;
-            _volume = runtimeVolume;
-            _onVolumeDirty = onVolumeDirty;
             _isGuiPointBlocked = isGuiPointBlocked;
-            _isFocusHuntActive = isFocusHuntActive;
-
-            if (_volume != null && _volume.profile != null)
-            {
-                if (!_volume.profile.TryGet(out _dof))
-                {
-                    _dof = _volume.profile.Add<DepthOfField>(overrides: false);
-                }
-                _dof.active = false;
-            }
-
             if (_cam != null)
             {
                 _cam.fieldOfView = normalFov;
@@ -99,17 +59,6 @@ namespace Backrooms.Runtime.Level0
             }
         }
 
-        public void SetDepthOfFieldAllowed(bool allowed)
-        {
-            _dofAllowed = allowed;
-            if (!allowed && _dof != null && (_isFocusHuntActive == null || !_isFocusHuntActive()))
-            {
-                _dof.active = false;
-                _dof.mode.value = DepthOfFieldMode.Off;
-                _onVolumeDirty?.Invoke();
-            }
-        }
-
         private void Update()
         {
             if (_cam == null) return;
@@ -119,14 +68,8 @@ namespace Backrooms.Runtime.Level0
 
 #if UNITY_EDITOR || UNITY_STANDALONE
             bool desktopHold = UnityEngine.Input.GetKey(KeyCode.Z) || UnityEngine.Input.GetMouseButton(1);
-            if (desktopHold)
-            {
-                _isHoldingZoom = true;
-            }
-            else if (_holdFingerId == -1)
-            {
-                _isHoldingZoom = false;
-            }
+            if (desktopHold) _isHoldingZoom = true;
+            else if (_holdFingerId == -1) _isHoldingZoom = false;
 #endif
 
             UpdateZoomState(dt);
@@ -225,66 +168,12 @@ namespace Backrooms.Runtime.Level0
                 }
             }
 
-            if (Mathf.Abs(_zoomProgress - prev) > 0.0001f || _zoomProgress > 0.001f)
+            if (Mathf.Abs(_zoomProgress - prev) > 0.0001f || _zoomProgress > 0.001f || prev > 0.001f)
             {
-                ApplyStateInstant(_zoomProgress);
+                float c = Mathf.Clamp01(_zoomProgress);
+                float eased = c * c * (3f - 2f * c);
+                _cam.fieldOfView = Mathf.Lerp(normalFov, zoomFov, eased);
             }
-            else if (prev > 0.001f && _zoomProgress <= 0.001f)
-            {
-                ApplyStateInstant(0f);
-            }
-        }
-
-        private void ApplyStateInstant(float rawProgress)
-        {
-            float eased = EaseInOutCinematic(rawProgress);
-            _cam.fieldOfView = Mathf.Lerp(normalFov, zoomFov, eased);
-
-            if (!useDepthOfField || !_dofAllowed || _dof == null) return;
-
-            if (rawProgress <= 0.001f)
-            {
-                if (_isFocusHuntActive == null || !_isFocusHuntActive())
-                {
-                    _dof.active = false;
-                    _dof.mode.value = DepthOfFieldMode.Off;
-                    _onVolumeDirty?.Invoke();
-                }
-                return;
-            }
-
-            float recoverStart = Mathf.Clamp(focusRecoverStart, 0.05f, 0.95f);
-            float focusDist;
-            float aperture;
-            if (eased < recoverStart)
-            {
-                float u = eased / recoverStart;
-                focusDist = Mathf.Lerp(normalFocusDistance, zoomStartFocusDistance, u);
-                aperture = Mathf.Lerp(normalAperture, zoomStartAperture, u);
-            }
-            else
-            {
-                float u = (eased - recoverStart) / Mathf.Max(0.001f, 1f - recoverStart);
-                focusDist = Mathf.Lerp(zoomStartFocusDistance, zoomEndFocusDistance, u);
-                aperture = Mathf.Lerp(zoomStartAperture, zoomEndAperture, u);
-            }
-
-            _dof.active = true;
-            _dof.mode.overrideState = true;
-            _dof.mode.value = DepthOfFieldMode.Bokeh;
-            _dof.focusDistance.overrideState = true;
-            _dof.aperture.overrideState = true;
-            _dof.focalLength.overrideState = true;
-            _dof.focusDistance.value = focusDist;
-            _dof.aperture.value = aperture;
-            _dof.focalLength.value = Mathf.Lerp(normalFocalLength, zoomFocalLength, eased);
-            _onVolumeDirty?.Invoke();
-        }
-
-        private static float EaseInOutCinematic(float t)
-        {
-            float c = Mathf.Clamp01(t);
-            return c * c * (3f - 2f * c);
         }
 
         private float EvaluateTailFade(float progress)

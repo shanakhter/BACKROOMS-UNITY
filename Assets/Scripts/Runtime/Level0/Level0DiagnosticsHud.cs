@@ -9,49 +9,51 @@ namespace Backrooms.Runtime.Level0
     {
         public Vector2 MoveAxes;
         public Vector2 LookDelta;
+        public bool HasMoveTouch;
         public bool TorchToggled;
         public bool CrouchHeld;
         public bool SprintHeld;
     }
 
     /// <summary>
-    /// Minimalist multi-touch controls + toggleable Live Diagnostics Overlay tuned for
-    /// Samsung Galaxy A71 4G (2400x1080 punch-hole AMOLED, safeArea + DPI scaled).
-    /// Handles TouchPhase.Began directly to eliminate GameActivity IMGUI button drops.
+    /// T-104 cleaned multi-touch HUD & Diagnostics overlay:
+    /// - Removed dead Beam, SSAO, Decals, Hazmat, and Shd controls/readouts.
+    /// - Keeps Balanced / High / Ultra, Torch: ON/OFF, Flicker: ON/OFF, FOV (64-75 deg) slider.
+    /// - Adds VHS: ON/OFF, Glitch test burst, FFWD toggle, and live LM:count readout.
+    /// - Implements verified Liminality global FirstPersonController touch deadzone (minDim / 100f)
+    ///   and look sensitivity scaling (cameraSensitivity / 1200f).
     /// </summary>
     public sealed class Level0DiagnosticsHud
     {
         public event Action<int> OnQualityPresetSelected;
-        public event Action<bool> OnBeamToggled;
-        public event Action<bool> OnSsaoToggled;
-        public event Action<bool> OnDecalsToggled;
-        public event Action<bool> OnHazmatPreviewToggled;
         public event Action<bool> OnFlickerToggled;
+        public event Action<bool> OnVhsToggled;
+        public event Action OnGlitchBurstPressed;
+        public event Action<bool> OnFfwdToggled;
         public event Action<float> OnFovChanged;
 
         public const float MinFov = 64f;
         public const float MaxFov = 75f;
 
+        // Verified global FirstPersonController constants
+        public float CameraSensitivity = 400f;
+        public float MoveInputDeadZoneDivisor = 100f;
+
         public bool ShowDiagnostics = false;
         public bool ShowChrome = true;
         public int CurrentPresetIndex;
-        public bool BeamEnabled = true;
-        public bool SsaoEnabled = false;
-        public bool DecalsEnabled = true;
         public bool TorchIsOn = true;
-        public bool HazmatVisible = false;
         public bool FlickerEnabled = false;
-        public bool TorchShadowsActive = false;
+        public bool VhsEnabled = true;
+        public bool FfwdEnabled = false;
         public float CurrentFov = 70f;
-        public float CurrentRenderScale = 0.85f;
-        public int StaticRoomTris;
+        public float CurrentRenderScale = 0.80f;
+        public int LightmapCount;
 
-        private const float LookSensitivity = 0.19f;
         private int _moveFingerId = -1;
         private Vector2 _moveOrigin;
         private Vector2 _moveCurrent;
         private int _lookFingerId = -1;
-        private Vector2 _lastLookPos;
         private int _fovFingerId = -1;
 
         private bool _crouchActive;
@@ -68,7 +70,7 @@ namespace Backrooms.Runtime.Level0
         private Rect _hudToggleBtn;
         private Rect _panelRect;
         private Rect[] _presetRects = new Rect[3];
-        private Rect[] _toggleRects = new Rect[6];
+        private Rect[] _toggleRects = new Rect[5];
         private Rect _fovLabelRect;
         private Rect _fovMinusRect;
         private Rect _fovTrackRect;
@@ -106,7 +108,7 @@ namespace Backrooms.Runtime.Level0
             }
             catch
             {
-                // Graceful no-op if a recorder counter is stripped on release builds
+                // Graceful no-op on stripped release builds
             }
         }
 
@@ -128,7 +130,7 @@ namespace Backrooms.Runtime.Level0
             float topY = (Screen.height - safe.yMax) + 14f * _uiScale;
             float bottomY = (Screen.height - safe.yMin) - 18f * _uiScale;
 
-            _statsBtn = new Rect(leftX, topY, 108f * _uiScale, 38f * _uiScale);
+            _statsBtn = new Rect(leftX, topY, 114f * _uiScale, 38f * _uiScale);
             _hudToggleBtn = new Rect(rightX - 96f * _uiScale, topY, 96f * _uiScale, 38f * _uiScale);
 
             float bw = 114f * _uiScale;
@@ -153,7 +155,7 @@ namespace Backrooms.Runtime.Level0
 
             float ty = py + 48f * _uiScale;
             float tbw = (pw - 32f * _uiScale) / 2f;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 5; i++)
             {
                 int col = i % 2;
                 int row = i / 2;
@@ -170,10 +172,6 @@ namespace Backrooms.Runtime.Level0
             _fovTrackRect = new Rect(_fovMinusRect.xMax + gapF, fy, _fovPlusRect.xMin - _fovMinusRect.xMax - gapF * 2f, 38f * _uiScale);
         }
 
-        /// <summary>
-        /// Returns true if a GUI-space point (y measured from top) lands on any active HUD button or open panel.
-        /// Used by CinematicZoomController to avoid triggering zoom while tapping UI.
-        /// </summary>
         public bool IsPointOverHud(Vector2 guiPos)
         {
             if (_statsBtn.Contains(guiPos) || _hudToggleBtn.Contains(guiPos)) return true;
@@ -191,9 +189,13 @@ namespace Backrooms.Runtime.Level0
                 _frameMs = Mathf.Lerp(_frameMs, rawDt * 1000f, 0.08f);
             }
 
-            Vector2 moveAxes = Vector2.zero;
+            Vector2 rawMoveDelta = Vector2.zero;
             Vector2 lookDelta = Vector2.zero;
-            float splitX = Screen.width * 0.44f;
+            float halfW = Mathf.Max(1f, Screen.width) * 0.5f;
+            float minDim = Mathf.Min(Mathf.Max(1f, Screen.width), Mathf.Max(1f, Screen.height));
+            float deadZonePx = minDim / Mathf.Max(1f, MoveInputDeadZoneDivisor);
+            float deadZoneSqr = deadZonePx * deadZonePx;
+            float lookScale = CameraSensitivity / 1200f; // Verified global FirstPersonController divisor (0x44960000)
 
             if (UnityEngine.Input.touchCount == 0)
             {
@@ -221,16 +223,15 @@ namespace Backrooms.Runtime.Level0
                         continue;
                     }
 
-                    if (t.position.x < splitX && _moveFingerId == -1)
+                    if (t.position.x < halfW && _moveFingerId == -1)
                     {
                         _moveFingerId = t.fingerId;
                         _moveOrigin = t.position;
                         _moveCurrent = t.position;
                     }
-                    else if (t.position.x >= splitX && _lookFingerId == -1)
+                    else if (t.position.x >= halfW && _lookFingerId == -1)
                     {
                         _lookFingerId = t.fingerId;
-                        _lastLookPos = t.position;
                     }
                 }
                 else if (t.phase == TouchPhase.Moved || t.phase == TouchPhase.Stationary)
@@ -239,11 +240,13 @@ namespace Backrooms.Runtime.Level0
                     {
                         ApplyFovFromGuiX(guiPos.x);
                     }
-                    else if (t.fingerId == _moveFingerId) _moveCurrent = t.position;
-                    else if (t.fingerId == _lookFingerId)
+                    else if (t.fingerId == _moveFingerId)
                     {
-                        lookDelta += (t.position - _lastLookPos) * LookSensitivity;
-                        _lastLookPos = t.position;
+                        _moveCurrent = t.position;
+                    }
+                    else if (t.fingerId == _lookFingerId && t.phase == TouchPhase.Moved)
+                    {
+                        lookDelta += t.deltaPosition * lookScale;
                     }
                 }
                 else if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
@@ -254,16 +257,27 @@ namespace Backrooms.Runtime.Level0
                 }
             }
 
-            if (_moveFingerId != -1)
+            Vector2 moveAxes = Vector2.zero;
+            bool hasMoveTouch = _moveFingerId != -1;
+            if (hasMoveTouch)
             {
-                Vector2 clamped = Vector2.ClampMagnitude(_moveCurrent - _moveOrigin, _joyRadius);
-                moveAxes = clamped / _joyRadius;
+                rawMoveDelta = _moveCurrent - _moveOrigin;
+                float sqr = rawMoveDelta.sqrMagnitude;
+                if (sqr > deadZoneSqr)
+                {
+                    float mag = Mathf.Sqrt(sqr);
+                    // Verified global FirstPersonController: constant normalized direction once past deadzone
+                    moveAxes = rawMoveDelta / mag;
+                }
             }
 
-            // Desktop/Editor convenience fallback
 #if UNITY_EDITOR || UNITY_STANDALONE
-            moveAxes += new Vector2(UnityEngine.Input.GetAxisRaw("Horizontal"), UnityEngine.Input.GetAxisRaw("Vertical"));
-            moveAxes = Vector2.ClampMagnitude(moveAxes, 1f);
+            Vector2 kb = new Vector2(UnityEngine.Input.GetAxisRaw("Horizontal"), UnityEngine.Input.GetAxisRaw("Vertical"));
+            if (kb.sqrMagnitude > 0.01f)
+            {
+                moveAxes = kb.normalized;
+                hasMoveTouch = true;
+            }
             if (UnityEngine.Input.GetKeyDown(KeyCode.F)) _pendingTorchToggle = true;
             _crouchActive = UnityEngine.Input.GetKey(KeyCode.C) || UnityEngine.Input.GetKey(KeyCode.LeftControl);
             _sprintActive = UnityEngine.Input.GetKey(KeyCode.LeftShift);
@@ -276,6 +290,7 @@ namespace Backrooms.Runtime.Level0
             {
                 MoveAxes = moveAxes,
                 LookDelta = lookDelta,
+                HasMoveTouch = hasMoveTouch,
                 TorchToggled = torchToggled,
                 CrouchHeld = _crouchActive,
                 SprintHeld = _sprintActive
@@ -327,37 +342,30 @@ namespace Backrooms.Runtime.Level0
                 }
                 if (_toggleRects[0].Contains(guiPos))
                 {
-                    BeamEnabled = !BeamEnabled;
-                    OnBeamToggled?.Invoke(BeamEnabled);
+                    _pendingTorchToggle = true;
                     return true;
                 }
                 if (_toggleRects[1].Contains(guiPos))
                 {
-                    SsaoEnabled = !SsaoEnabled;
-                    OnSsaoToggled?.Invoke(SsaoEnabled);
+                    FlickerEnabled = !FlickerEnabled;
+                    OnFlickerToggled?.Invoke(FlickerEnabled);
                     return true;
                 }
                 if (_toggleRects[2].Contains(guiPos))
                 {
-                    DecalsEnabled = !DecalsEnabled;
-                    OnDecalsToggled?.Invoke(DecalsEnabled);
+                    VhsEnabled = !VhsEnabled;
+                    OnVhsToggled?.Invoke(VhsEnabled);
                     return true;
                 }
                 if (_toggleRects[3].Contains(guiPos))
                 {
-                    _pendingTorchToggle = true;
+                    OnGlitchBurstPressed?.Invoke();
                     return true;
                 }
                 if (_toggleRects[4].Contains(guiPos))
                 {
-                    HazmatVisible = !HazmatVisible;
-                    OnHazmatPreviewToggled?.Invoke(HazmatVisible);
-                    return true;
-                }
-                if (_toggleRects[5].Contains(guiPos))
-                {
-                    FlickerEnabled = !FlickerEnabled;
-                    OnFlickerToggled?.Invoke(FlickerEnabled);
+                    FfwdEnabled = !FfwdEnabled;
+                    OnFfwdToggled?.Invoke(FfwdEnabled);
                     return true;
                 }
                 if (_fovMinusRect.Contains(guiPos))
@@ -406,14 +414,13 @@ namespace Backrooms.Runtime.Level0
 
             if (ShowChrome)
             {
-                // Discrete diegetic camera REC timestamp
                 int secs = Mathf.FloorToInt(Time.time);
                 string dot = (secs % 2 == 0) ? "● " : "  ";
                 Rect safe = Screen.safeArea;
                 float rx = _statsBtn.xMax + 16f * _uiScale;
                 float ry = (Screen.height - safe.yMax) + 18f * _uiScale;
                 GUI.Label(new Rect(rx, ry, 420f * _uiScale, 36f * _uiScale),
-                    $"{dot}REC {secs / 3600:00}:{(secs % 3600) / 60:00}:{secs % 60:00}  LVL-0 [P1]", _recStyle);
+                    $"{dot}REC {secs / 3600:00}:{(secs % 3600) / 60:00}:{secs % 60:00}  LVL-0 [T-104]", _recStyle);
 
                 DrawBtn(_torchBtn, TorchIsOn ? "TORCH ON" : "TORCH OFF", TorchIsOn);
                 DrawBtn(_crouchBtn, _crouchActive ? "CROUCH *" : "CROUCH", _crouchActive);
@@ -441,12 +448,12 @@ namespace Backrooms.Runtime.Level0
                 long ramMb = Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024);
                 long draws = _drawCallsRec.Valid ? _drawCallsRec.LastValue : -1;
                 long setPass = _setPassRec.Valid ? _setPassRec.LastValue : -1;
-                long tris = _trisRec.Valid && _trisRec.LastValue > 0 ? _trisRec.LastValue : StaticRoomTris;
+                long tris = _trisRec.Valid ? _trisRec.LastValue : -1;
 
                 string text =
-                    $"FPS: {_smoothedFps:F1}  ({_frameMs:F1} ms)   Scale: {CurrentRenderScale:F2}x   Shd: {(TorchShadowsActive ? "ON" : "OFF")}\n" +
+                    $"FPS: {_smoothedFps:F1} ({_frameMs:F1} ms)  Scale: {CurrentRenderScale:F2}x  VHS:{(VhsEnabled ? "ON" : "OFF")}  LM:{LightmapCount}\n" +
                     $"Draws: {(draws >= 0 ? draws.ToString() : "n/a")}  |  SetPass: {(setPass >= 0 ? setPass.ToString() : "n/a")}  |  RAM: {ramMb} MB\n" +
-                    $"Tris: {tris:N0}   Pos: ({playerPos.x:F1}, {playerPos.y:F2}, {playerPos.z:F1})  Gnd: {(grounded ? "Y" : "N")}";
+                    $"Tris: {(tris >= 0 ? tris.ToString("N0") : "n/a")}   Pos: ({playerPos.x:F1}, {playerPos.y:F2}, {playerPos.z:F1})  Gnd: {(grounded ? "Y" : "N")}";
 
                 GUI.Label(new Rect(_panelRect.x + 14f * _uiScale, _panelRect.y + 10f * _uiScale, _panelRect.width - 28f * _uiScale, 92f * _uiScale), text, _statStyle);
 
@@ -454,12 +461,11 @@ namespace Backrooms.Runtime.Level0
                 DrawBtn(_presetRects[1], "High", CurrentPresetIndex == 1);
                 DrawBtn(_presetRects[2], "Ultra", CurrentPresetIndex == 2);
 
-                DrawBtn(_toggleRects[0], BeamEnabled ? "Beam: ON" : "Beam: OFF", BeamEnabled);
-                DrawBtn(_toggleRects[1], SsaoEnabled ? "SSAO: ON" : "SSAO: OFF", SsaoEnabled);
-                DrawBtn(_toggleRects[2], DecalsEnabled ? "Decals: ON" : "Decals: OFF", DecalsEnabled);
-                DrawBtn(_toggleRects[3], TorchIsOn ? "Torch: ON" : "Torch: OFF", TorchIsOn);
-                DrawBtn(_toggleRects[4], HazmatVisible ? "Hazmat: ON" : "Hazmat: OFF", HazmatVisible);
-                DrawBtn(_toggleRects[5], FlickerEnabled ? "Flicker: ON" : "Flicker: OFF", FlickerEnabled);
+                DrawBtn(_toggleRects[0], TorchIsOn ? "Torch: ON" : "Torch: OFF", TorchIsOn);
+                DrawBtn(_toggleRects[1], FlickerEnabled ? "Flicker: ON" : "Flicker: OFF", FlickerEnabled);
+                DrawBtn(_toggleRects[2], VhsEnabled ? "VHS: ON" : "VHS: OFF", VhsEnabled);
+                DrawBtn(_toggleRects[3], "Glitch Burst", false);
+                DrawBtn(_toggleRects[4], FfwdEnabled ? "FFWD: ON" : "FFWD: OFF", FfwdEnabled);
 
                 DrawFovControl();
             }

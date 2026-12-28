@@ -5,19 +5,21 @@ using UnityEngine;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// Enforces consistent PBR import settings, color spaces, wrap modes, anisotropy,
-    /// and Android ASTC 6x6 compression across all textures under Assets/Resources/Art/.
-    /// Also sets sensible mobile mesh import flags under Assets/Resources/Models/.
+    /// Enforces mobile-friendly ASTC 6x6 compression, mipmaps, color spaces, and anisotropy
+    /// across Assets/LiminalityPort/Textures/ (direct T-104 Level 0 textures) and legacy
+    /// Assets/Resources/Art/ paths. Normal maps are tagged cleanly.
     /// </summary>
     public sealed class BackroomsAssetImportPostprocessor : AssetPostprocessor
     {
+        private const string LiminalityTexRoot = "Assets/LiminalityPort/Textures/";
         private const string ArtRoot = "Assets/Resources/Art/";
-        private const string ModelsRoot = "Assets/Resources/Models/";
 
         private void OnPreprocessTexture()
         {
             string normPath = assetPath.Replace('\\', '/');
-            if (!normPath.StartsWith(ArtRoot, StringComparison.OrdinalIgnoreCase))
+            bool isLiminality = normPath.StartsWith(LiminalityTexRoot, StringComparison.OrdinalIgnoreCase);
+            bool isArt = normPath.StartsWith(ArtRoot, StringComparison.OrdinalIgnoreCase);
+            if (!isLiminality && !isArt)
             {
                 return;
             }
@@ -27,16 +29,12 @@ namespace Backrooms.Editor
             string lowName = fileName.ToLowerInvariant();
             string lowPath = normPath.ToLowerInvariant();
 
-            bool isNormal = lowName.EndsWith("_normal.png") || lowName.EndsWith("_normal.jpg") || lowName.EndsWith("_normalgl.png");
+            bool isNormal = lowName.Contains("_normal") || lowName.Contains("normalmap") ||
+                            lowName.Contains("_nm") || lowName.Contains("_bump") ||
+                            lowName.EndsWith("_n.png") || lowName.EndsWith("_n.tga") || lowName.EndsWith("_n.jpg");
             bool isMask = lowName.EndsWith("_mask.png") || lowName.EndsWith("_metallicgloss.png") ||
-                          lowName.EndsWith("_height.png") || lowName.EndsWith("_ao.png") ||
-                          lowName.EndsWith("_roughness.png") || lowName.EndsWith("_metallic.png");
-            bool isDecal = lowPath.Contains("/decals/");
-            bool isCookie = lowPath.Contains("/cookies/") || lowName.Contains("cookie");
-            bool isDustFx = lowPath.Contains("/fx/") || lowName.Contains("dustmote");
-            bool isOutletOrTinyProp = lowPath.Contains("/outlets/") || lowPath.Contains("/tiny/");
-            bool isBaseboard = lowName.Contains("baseboard");
-            bool isHazmatAlbedo = lowPath.Contains("/hazmat/") && lowName.Contains("albedo");
+                          lowName.EndsWith("_ao.png") || lowName.EndsWith("_roughness.png") ||
+                          lowName.EndsWith("_metallic.png");
 
             if (isNormal)
             {
@@ -55,46 +53,16 @@ namespace Backrooms.Editor
                 importer.sRGBTexture = true;
             }
 
-            if (isDustFx)
-            {
-                importer.textureType = TextureImporterType.Default;
-                importer.sRGBTexture = true;
-                importer.alphaIsTransparency = true;
-                importer.alphaSource = TextureImporterAlphaSource.FromInput;
-                importer.wrapMode = TextureWrapMode.Clamp;
-                importer.anisoLevel = 1;
-            }
-            else if (isDecal)
-            {
-                importer.alphaIsTransparency = true;
-                importer.wrapMode = TextureWrapMode.Clamp;
-                importer.anisoLevel = 2;
-            }
-            else if (isCookie)
-            {
-                importer.sRGBTexture = false;
-                importer.alphaSource = TextureImporterAlphaSource.FromInput;
-                importer.wrapMode = TextureWrapMode.Clamp;
-                importer.anisoLevel = 1;
-            }
-            else
-            {
-                importer.wrapMode = TextureWrapMode.Repeat;
-                bool isArchSurface = lowName.Contains("carpet") || lowName.Contains("wallpaper") || lowName.Contains("ceiling");
-                importer.anisoLevel = isArchSurface ? 4 : 2;
-            }
-
-            importer.mipmapEnabled = !isDustFx;
+            importer.wrapMode = TextureWrapMode.Repeat;
+            bool isArchSurface = lowName.Contains("carpet") || lowName.Contains("ground") ||
+                                 lowName.Contains("floor") || lowName.Contains("wall") ||
+                                 lowName.Contains("ceiling") || lowName.Contains("tile");
+            importer.anisoLevel = isArchSurface ? 4 : 2;
+            importer.mipmapEnabled = true;
             importer.streamingMipmaps = false;
             importer.isReadable = false;
 
-            int maxSize = 1024;
-            if (isDustFx) maxSize = 64;
-            else if (isBaseboard) maxSize = 256;
-            else if (isCookie) maxSize = 512;
-            else if (isOutletOrTinyProp) maxSize = 512;
-            else if (isHazmatAlbedo) maxSize = 1024;
-
+            int maxSize = (isLiminality && !isArchSurface && lowPath.Contains("sign")) ? 512 : 1024;
             importer.maxTextureSize = maxSize;
 
             TextureImporterPlatformSettings android = importer.GetPlatformTextureSettings("Android");
@@ -106,30 +74,6 @@ namespace Backrooms.Editor
             android.textureCompression = TextureImporterCompression.Compressed;
             android.allowsAlphaSplitting = false;
             importer.SetPlatformTextureSettings(android);
-        }
-
-        private void OnPreprocessModel()
-        {
-            string normPath = assetPath.Replace('\\', '/');
-            if (!normPath.StartsWith(ModelsRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            ModelImporter importer = (ModelImporter)assetImporter;
-            string lowPath = normPath.ToLowerInvariant();
-            bool isHazmat = lowPath.Contains("/hazmat/");
-
-            // HazmatOptimizer needs readable mesh data for UnityMeshSimplifier bone-preserving LOD generation.
-            importer.isReadable = isHazmat;
-            importer.meshCompression = isHazmat ? ModelImporterMeshCompression.Off : ModelImporterMeshCompression.Medium;
-            importer.optimizeMeshPolygons = !isHazmat;
-            importer.optimizeMeshVertices = !isHazmat;
-            importer.importBlendShapes = false;
-            importer.importVisibility = false;
-            importer.importCameras = false;
-            importer.importLights = false;
-            importer.addCollider = false;
         }
     }
 }
