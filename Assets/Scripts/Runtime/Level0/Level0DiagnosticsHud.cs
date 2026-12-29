@@ -26,6 +26,7 @@ namespace Backrooms.Runtime.Level0
     public sealed class Level0DiagnosticsHud
     {
         public event Action<int> OnQualityPresetSelected;
+        public event Action OnTorchToggled;
         public event Action<bool> OnFlickerToggled;
         public event Action<bool> OnVhsToggled;
         public event Action OnGlitchBurstPressed;
@@ -40,8 +41,9 @@ namespace Backrooms.Runtime.Level0
         public float MoveInputDeadZoneDivisor = 100f;
 
         public bool ShowDiagnostics = false;
-        public bool ShowChrome = true;
+        public bool ShowChrome = false; // T-106: UnlistedCamcorderUI owns primary HUD & touch controls; DEV overlay is optional!
         public int CurrentPresetIndex;
+        public int CurrentZone = 1;
         public bool TorchIsOn = true;
         public bool FlickerEnabled = false;
         public bool VhsEnabled = true;
@@ -172,10 +174,32 @@ namespace Backrooms.Runtime.Level0
             _fovTrackRect = new Rect(_fovMinusRect.xMax + gapF, fy, _fovPlusRect.xMin - _fovMinusRect.xMax - gapF * 2f, 38f * _uiScale);
         }
 
+        public bool HandleDevTouchOnly(float rawDt)
+        {
+            if (rawDt > 0.0001f)
+            {
+                _smoothedFps = Mathf.Lerp(_smoothedFps, 1f / rawDt, 0.08f);
+                _frameMs = Mathf.Lerp(_frameMs, rawDt * 1000f, 0.08f);
+            }
+            if (!ShowDiagnostics)
+                return false;
+            RefreshLayout();
+            bool consumed = false;
+            for (int i = 0; i < UnityEngine.Input.touchCount; i++)
+            {
+                Touch t = UnityEngine.Input.GetTouch(i);
+                Vector2 guiPos = new Vector2(t.position.x, Screen.height - t.position.y);
+                if (t.phase == TouchPhase.Began && _panelRect.Contains(guiPos))
+                {
+                    consumed = true;
+                    HandleButtonTap(guiPos);
+                }
+            }
+            return consumed;
+        }
+
         public bool IsPointOverHud(Vector2 guiPos)
         {
-            if (_statsBtn.Contains(guiPos) || _hudToggleBtn.Contains(guiPos)) return true;
-            if (ShowChrome && (_torchBtn.Contains(guiPos) || _crouchBtn.Contains(guiPos) || _sprintBtn.Contains(guiPos))) return true;
             if (ShowDiagnostics && _panelRect.Contains(guiPos)) return true;
             return false;
         }
@@ -343,6 +367,7 @@ namespace Backrooms.Runtime.Level0
                 if (_toggleRects[0].Contains(guiPos))
                 {
                     _pendingTorchToggle = true;
+                    OnTorchToggled?.Invoke();
                     return true;
                 }
                 if (_toggleRects[1].Contains(guiPos))
@@ -407,68 +432,36 @@ namespace Backrooms.Runtime.Level0
 
         public void Render(Vector3 playerPos, bool grounded)
         {
+            if (!ShowDiagnostics)
+                return;
+
+            RefreshLayout();
             EnsureStyles();
 
-            DrawBtn(_statsBtn, ShowDiagnostics ? "GFX [CLOSE]" : $"GFX | {Mathf.RoundToInt(_smoothedFps)}", ShowDiagnostics);
-            DrawBtn(_hudToggleBtn, ShowChrome ? "HUD: ON" : "HUD: OFF", false);
+            GUI.Box(_panelRect, GUIContent.none, _panelBgStyle);
+            long ramMb = Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024);
+            long draws = _drawCallsRec.Valid ? _drawCallsRec.LastValue : -1;
+            long setPass = _setPassRec.Valid ? _setPassRec.LastValue : -1;
+            long tris = _trisRec.Valid ? _trisRec.LastValue : -1;
 
-            if (ShowChrome)
-            {
-                int secs = Mathf.FloorToInt(Time.time);
-                string dot = (secs % 2 == 0) ? "● " : "  ";
-                Rect safe = Screen.safeArea;
-                float rx = _statsBtn.xMax + 16f * _uiScale;
-                float ry = (Screen.height - safe.yMax) + 18f * _uiScale;
-                GUI.Label(new Rect(rx, ry, 420f * _uiScale, 36f * _uiScale),
-                    $"{dot}REC {secs / 3600:00}:{(secs % 3600) / 60:00}:{secs % 60:00}  LVL-0 [T-105c]", _recStyle);
+            string text =
+                $"FPS: {_smoothedFps:F1} ({_frameMs:F1} ms)  Scale: {CurrentRenderScale:F2}x  VHS:{(VhsEnabled ? "ON" : "OFF")}  LM:{LightmapCount}  Z:{CurrentZone}\n" +
+                $"Draws: {(draws >= 0 ? draws.ToString() : "n/a")}  |  SetPass: {(setPass >= 0 ? setPass.ToString() : "n/a")}  |  RAM: {ramMb} MB\n" +
+                $"Tris: {(tris >= 0 ? tris.ToString("N0") : "n/a")}   Pos: ({playerPos.x:F1}, {playerPos.y:F2}, {playerPos.z:F1})  Gnd: {(grounded ? "Y" : "N")}";
 
-                DrawBtn(_torchBtn, TorchIsOn ? "TORCH ON" : "TORCH OFF", TorchIsOn);
-                DrawBtn(_crouchBtn, _crouchActive ? "CROUCH *" : "CROUCH", _crouchActive);
-                DrawBtn(_sprintBtn, _sprintActive ? "SPRINT *" : "SPRINT", _sprintActive);
-            }
+            GUI.Label(new Rect(_panelRect.x + 14f * _uiScale, _panelRect.y + 10f * _uiScale, _panelRect.width - 28f * _uiScale, 92f * _uiScale), text, _statStyle);
 
-            if (_moveFingerId != -1)
-            {
-                float ring = 104f * _uiScale;
-                float dot = 44f * _uiScale;
-                Vector2 og = new Vector2(_moveOrigin.x, Screen.height - _moveOrigin.y);
-                Vector2 cl = Vector2.ClampMagnitude(_moveCurrent - _moveOrigin, _joyRadius);
-                Vector2 tg = new Vector2(_moveOrigin.x + cl.x, Screen.height - (_moveOrigin.y + cl.y));
-                Color prev = GUI.color;
-                GUI.color = new Color(1f, 1f, 1f, 0.16f);
-                GUI.DrawTexture(new Rect(og.x - ring * 0.5f, og.y - ring * 0.5f, ring, ring), _whiteTex);
-                GUI.color = new Color(1f, 1f, 1f, 0.42f);
-                GUI.DrawTexture(new Rect(tg.x - dot * 0.5f, tg.y - dot * 0.5f, dot, dot), _whiteTex);
-                GUI.color = prev;
-            }
+            DrawBtn(_presetRects[0], "Balanced", CurrentPresetIndex == 0);
+            DrawBtn(_presetRects[1], "High", CurrentPresetIndex == 1);
+            DrawBtn(_presetRects[2], "Ultra", CurrentPresetIndex == 2);
 
-            if (ShowDiagnostics)
-            {
-                GUI.Box(_panelRect, GUIContent.none, _panelBgStyle);
-                long ramMb = Profiler.GetTotalAllocatedMemoryLong() / (1024 * 1024);
-                long draws = _drawCallsRec.Valid ? _drawCallsRec.LastValue : -1;
-                long setPass = _setPassRec.Valid ? _setPassRec.LastValue : -1;
-                long tris = _trisRec.Valid ? _trisRec.LastValue : -1;
+            DrawBtn(_toggleRects[0], TorchIsOn ? "Torch: ON" : "Torch: OFF", TorchIsOn);
+            DrawBtn(_toggleRects[1], FlickerEnabled ? "Flicker: ON" : "Flicker: OFF", FlickerEnabled);
+            DrawBtn(_toggleRects[2], VhsEnabled ? "VHS: ON" : "VHS: OFF", VhsEnabled);
+            DrawBtn(_toggleRects[3], "Glitch Burst", false);
+            DrawBtn(_toggleRects[4], FfwdEnabled ? "FFWD: ON" : "FFWD: OFF", FfwdEnabled);
 
-                string text =
-                    $"FPS: {_smoothedFps:F1} ({_frameMs:F1} ms)  Scale: {CurrentRenderScale:F2}x  VHS:{(VhsEnabled ? "ON" : "OFF")}  LM:{LightmapCount}\n" +
-                    $"Draws: {(draws >= 0 ? draws.ToString() : "n/a")}  |  SetPass: {(setPass >= 0 ? setPass.ToString() : "n/a")}  |  RAM: {ramMb} MB\n" +
-                    $"Tris: {(tris >= 0 ? tris.ToString("N0") : "n/a")}   Pos: ({playerPos.x:F1}, {playerPos.y:F2}, {playerPos.z:F1})  Gnd: {(grounded ? "Y" : "N")}";
-
-                GUI.Label(new Rect(_panelRect.x + 14f * _uiScale, _panelRect.y + 10f * _uiScale, _panelRect.width - 28f * _uiScale, 92f * _uiScale), text, _statStyle);
-
-                DrawBtn(_presetRects[0], "Balanced", CurrentPresetIndex == 0);
-                DrawBtn(_presetRects[1], "High", CurrentPresetIndex == 1);
-                DrawBtn(_presetRects[2], "Ultra", CurrentPresetIndex == 2);
-
-                DrawBtn(_toggleRects[0], TorchIsOn ? "Torch: ON" : "Torch: OFF", TorchIsOn);
-                DrawBtn(_toggleRects[1], FlickerEnabled ? "Flicker: ON" : "Flicker: OFF", FlickerEnabled);
-                DrawBtn(_toggleRects[2], VhsEnabled ? "VHS: ON" : "VHS: OFF", VhsEnabled);
-                DrawBtn(_toggleRects[3], "Glitch Burst", false);
-                DrawBtn(_toggleRects[4], FfwdEnabled ? "FFWD: ON" : "FFWD: OFF", FfwdEnabled);
-
-                DrawFovControl();
-            }
+            DrawFovControl();
         }
 
         private void DrawFovControl()

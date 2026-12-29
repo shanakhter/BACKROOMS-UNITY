@@ -2,17 +2,25 @@ Shader "Hidden/Unlisted/VhsUber"
 {
     Properties
     {
-        _GrainStrength ("Tape Grain Strength", Range(0, 0.15)) = 0.036
-        _ScanlineStrength ("Scanline Strength", Range(0, 0.25)) = 0.048
+        _GrainStrength ("Tape Grain Strength", Range(0, 0.15)) = 0.024
+        _ScanlineStrength ("Scanline Strength", Range(0, 0.25)) = 0.038
         _ScanlineCount ("Scanline Count", Float) = 360.0
-        _Grayscale ("Desaturation Tint", Range(0, 1)) = 0.08
-        _ChromaAmount ("Horizontal Chroma Fringe", Range(0, 0.008)) = 0.0012
+        _Grayscale ("Desaturation Tint", Range(0, 1)) = 0.06
+        _ChromaAmount ("Horizontal Chroma Fringe", Range(0, 0.008)) = 0.0007
 
-        _TrackingStrength ("Tracking Line Strength", Range(0, 0.5)) = 0.06
-        _TrackingSpeed ("Tracking Speed", Float) = 0.16
+        _TrackingStrength ("Tracking Line Strength", Range(0, 0.5)) = 0.0
+        _TrackingSpeed ("Tracking Speed", Float) = 0.22
         _TearIntensity ("Horizontal Tear Intensity", Range(0, 1)) = 0.0
         _LineJitter ("Horizontal Line Sync Jitter", Range(0, 0.04)) = 0.0
         _FfwdIntensity ("FFWD Intensity", Range(0, 1)) = 0.0
+        _PauseMode ("Pause Mode", Range(0, 1)) = 0.0
+
+        _MotionBlurDir ("Camera Motion Blur UV Dir", Vector) = (0, 0, 0, 0)
+        _FocusBlurAmount ("Autofocus Hunt Blur", Range(0, 1)) = 0.0
+        _CcdSmearStrength ("CCD Vertical Smear Strength", Range(0, 0.2)) = 0.035
+        _SmearThreshold ("CCD Smear Threshold", Range(0.5, 1.0)) = 0.90
+        _AwbTint ("Auto White Balance Tint", Color) = (1, 1, 1, 1)
+        _ExposureGain ("Stress Exposure Gain", Range(0.7, 1.3)) = 1.0
 
         _VHSTime ("VHS Time", Float) = 0.0
         _PosterizeLevel ("Posterize Level", Range(2, 255)) = 255.0
@@ -49,11 +57,18 @@ Shader "Hidden/Unlisted/VhsUber"
             float _TearIntensity;
             float _LineJitter;
             float _FfwdIntensity;
+            float _PauseMode;
+
+            float2 _MotionBlurDir;
+            float _FocusBlurAmount;
+            half _CcdSmearStrength;
+            half _SmearThreshold;
+            half4 _AwbTint;
+            half _ExposureGain;
 
             float _VHSTime;
             float _PosterizeLevel;
 
-            // Fast sin-free hash for Adreno 618 ALU efficiency
             float VhsHashLite(float2 p)
             {
                 p = frac(p * 0.1031);
@@ -71,22 +86,39 @@ Shader "Hidden/Unlisted/VhsUber"
                 float2 uv = baseUv;
 
                 float ffwd = saturate(_FfwdIntensity);
+                float pauseM = saturate(_PauseMode);
                 float tear = saturate(max(_TearIntensity, ffwd * 0.75));
                 float trackingAdd = 0.0;
 
-                // Baseline VHS tracking roll stays whisper-subtle during normal play (zero bright horizontal streak)
-                float bandA = abs(frac(baseUv.y - t * _TrackingSpeed) - 0.5);
-                float lineA = 1.0 - smoothstep(0.0, 0.005, bandA);
-                uv.x += lineA * 0.0006;
-                trackingAdd = lineA * _TrackingStrength * 0.06;
+                // 1) Thin head-switching noise band strictly at bottom edge (~3-5 px, 99.3% of frame clean)
+                if (baseUv.y < 0.0065)
+                {
+                    float hsNoise = VhsHashLite(float2(floor(baseUv.y * 512.0), frameT * 3.1));
+                    float hsEdge = 1.0 - smoothstep(0.0, 0.0065, baseUv.y);
+                    uv.x += (hsNoise - 0.5) * 0.018 * hsEdge;
+                    float hsSpeck = VhsHashLite(float2(floor(baseUv.x * 260.0), floor(baseUv.y * 640.0) + frameT * 9.0));
+                    trackingAdd += smoothstep(0.55, 0.98, hsSpeck) * 0.16 * hsEdge;
+                }
 
-                // T-105b FFWD / Glitch Burst: 1-2 localized uneven drifting tracking bands + snow strictly INSIDE band (zero repetitive white prison bars!)
-                if (tear > 0.005 || _LineJitter > 0.0002)
+                // 2) Tracking bands ONLY during PAUSE (2 upward-crawling bands), FFWD, Glitch Burst, or Panic (0.0 when idle!)
+                if (pauseM > 0.01)
+                {
+                    float pxRow = floor(baseUv.y * max(_ScreenParams.y * 0.5, 180.0));
+                    float rowRand = VhsHashLite(float2(pxRow, frameT * 1.1));
+                    float pPosA = frac(t * 0.11 + sin(t * 0.6) * 0.03);
+                    float pPosB = frac(t * 0.075 + 0.52 + cos(t * 0.45) * 0.04);
+                    float mA = 1.0 - smoothstep(0.004, 0.022, abs(frac(baseUv.y - pPosA + 0.5) - 0.5));
+                    float mB = (1.0 - smoothstep(0.003, 0.016, abs(frac(baseUv.y - pPosB + 0.5) - 0.5))) * 0.78;
+                    float pBand = saturate(mA + mB) * pauseM;
+                    uv.x += (rowRand - 0.5) * 0.016 * pBand;
+                    float pSpeck = VhsHashLite(float2(floor(baseUv.x * 320.0), pxRow) + float2(frameT * 5.7, frameT * 13.1));
+                    trackingAdd += pBand * smoothstep(0.50, 0.97, pSpeck) * 0.22;
+                }
+                else if (tear > 0.005 || _LineJitter > 0.0002 || _TrackingStrength > 0.005)
                 {
                     float pxRow = floor(baseUv.y * max(_ScreenParams.y * 0.5, 180.0));
                     float rowRand = VhsHashLite(float2(pxRow, frameT * 1.37));
 
-                    // Organic uneven drift frequencies (not evenly spaced across screen)
                     float posA = frac(t * (_TrackingSpeed * 0.90 + 0.13) + sin(t * 1.7) * 0.08);
                     float posB = frac(t * (_TrackingSpeed * -0.43) + 0.58 + sin(t * 2.9 + 1.3) * 0.11);
                     float halfWA = 0.014 + 0.018 * tear;
@@ -96,48 +128,77 @@ Shader "Hidden/Unlisted/VhsUber"
                     float maskB = (1.0 - smoothstep(halfWB * 0.20, halfWB, abs(frac(baseUv.y - posB + 0.5) - 0.5))) * 0.70;
                     float bandMask = saturate(maskA + maskB);
 
-                    // Micro horizontal jitter strictly inside the drifting tracking band(s)
-                    float bandJitter = (rowRand - 0.5) * (0.036 * tear + _LineJitter * 1.5) * bandMask;
-                    // Rare isolated UV-only sync slip (< 0.8% of rows, zero white fill!)
-                    float slipMask = step(0.992, rowRand);
-                    float slipShift = (rowRand - 0.5) * (0.045 * tear + _LineJitter * 2.0) * slipMask;
-                    uv.x += bandJitter + slipShift;
+                    float activeAmt = saturate(max(tear, _TrackingStrength));
+                    uv.x += (rowRand - 0.5) * (0.032 * tear + _LineJitter * 1.4) * bandMask;
+                    float slipMask = step(0.993, rowRand) * step(0.05, tear);
+                    uv.x += (rowRand - 0.5) * (0.042 * tear + _LineJitter * 1.8) * slipMask;
 
-                    // Broken organic tape-dropout speckles strictly inside the narrow tracking band(s)
                     float speckX = VhsHashLite(float2(floor(baseUv.x * 320.0), pxRow) + float2(frameT * 7.3, frameT * 11.1));
-                    float dropout = bandMask * smoothstep(0.55, 0.98, speckX) * tear * 0.22;
-                    trackingAdd += dropout;
+                    trackingAdd += bandMask * smoothstep(0.55, 0.98, speckX) * activeAmt * 0.20;
                 }
 
-                // Max 3 _BlitTexture samples (horizontal NTSC/PAL chroma fringe; 1 tap when chroma is tiny!)
+                // 3) Center sample + horizontal NTSC/PAL chroma fringe (max 3 taps baseline, 1 tap if chroma tiny)
                 float2 sampleUv = float2(saturate(uv.x), saturate(uv.y));
                 half3 col = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, sampleUv).rgb;
 
-                float effChroma = min(_ChromaAmount, 0.0042);
+                float effChroma = min(_ChromaAmount, 0.0038);
                 if (effChroma > 0.00025)
                 {
                     col.r = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(saturate(sampleUv.x + effChroma), sampleUv.y)).r;
                     col.b = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(saturate(sampleUv.x - effChroma), sampleUv.y)).b;
                 }
 
-                // Gentle multiplicative scanlines (blacks stay rich 0.0, never lifted gray bars!)
-                half scanWave = (half)(0.5 + 0.5 * sin(baseUv.y * _ScanlineCount * 6.2831853));
-                half scanMult = 1.0h - (half)_ScanlineStrength * scanWave;
-                col *= scanMult;
+                // 4) Camera-velocity directional motion blur (+2 taps ONLY when turning & Motion Blur ON; 0 ms idle!)
+                if (dot(_MotionBlurDir, _MotionBlurDir) > 1e-7)
+                {
+                    half3 mbA = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv - _MotionBlurDir)).rgb;
+                    half3 mbB = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv + _MotionBlurDir)).rgb;
+                    col = col * 0.50h + (mbA + mbB) * 0.25h;
+                }
 
-                // Subtle zero-centered tape grain attenuated in deep shadows so dark corners stay truly dark
+                // 5) Full-frame contrast-detect autofocus hunting (+4 diagonal taps ONLY during pulse; 0 ms idle!)
+                if (_FocusBlurAmount > 0.001)
+                {
+                    float2 texel = _ScreenParams.zw - 1.0;
+                    float2 r = texel * (_FocusBlurAmount * 2.2);
+                    half3 f0 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv + float2( r.x,  r.y))).rgb;
+                    half3 f1 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv + float2(-r.x,  r.y))).rgb;
+                    half3 f2 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv + float2( r.x, -r.y))).rgb;
+                    half3 f3 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(sampleUv + float2(-r.x, -r.y))).rgb;
+                    half3 blurCol = (f0 + f1 + f2 + f3) * 0.25h;
+                    col = lerp(col, blurCol, (half)saturate(_FocusBlurAmount));
+                }
+
+                // 6) Faint CCD vertical smear below bright overhead fluorescent panels (+2 taps when enabled)
+                if (_CcdSmearStrength > 0.001h)
+                {
+                    half3 up1 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(sampleUv.x, saturate(sampleUv.y + 0.025))).rgb;
+                    half3 up2 = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, float2(sampleUv.x, saturate(sampleUv.y + 0.065))).rgb;
+                    half lum1 = dot(up1, half3(0.299h, 0.587h, 0.114h));
+                    half lum2 = dot(up2, half3(0.299h, 0.587h, 0.114h));
+                    half excess = max(0.0h, lum1 - _SmearThreshold) * 0.65h + max(0.0h, lum2 - _SmearThreshold) * 0.35h;
+                    col += (excess * _CcdSmearStrength).xxx;
+                }
+
+                // 7) Fluorescent green auto-WB drift & stress exposure pump
+                col *= _AwbTint.rgb * _ExposureGain;
+
+                // 8) Gentle multiplicative scanlines (blacks stay true 0.0)
+                half scanWave = (half)(0.5 + 0.5 * sin(baseUv.y * _ScanlineCount * 6.2831853));
+                col *= (1.0h - (half)_ScanlineStrength * scanWave);
+
+                // 9) Zero-centered tape grain tightly attenuated in deep shadows so dark zones stay rich pitch black
                 half luma = dot(col, half3(0.299h, 0.587h, 0.114h));
                 float gHash = VhsHashLite(floor(baseUv * float2(640.0, 360.0)) + float2(frameT * 19.7, frameT * 31.3));
-                half shadowAtten = lerp(0.18h, 1.0h, saturate(luma * 2.5h));
+                half shadowAtten = lerp(0.10h, 1.0h, saturate(luma * 2.5h));
                 half grain = (half)(gHash - 0.5) * (half)_GrainStrength * shadowAtten;
                 col += grain.xxx + ((half)trackingAdd).xxx;
 
-                // Light desaturation tint (0.06-0.12) keeps Backrooms yellow eerie yellow-green
+                // 10) Light desaturation keeping yellow eerie yellow-green
                 half desat = (half)saturate(_Grayscale + ffwd * 0.06);
                 luma = dot(col, half3(0.299h, 0.587h, 0.114h));
                 col = lerp(col, luma.xxx, desat);
 
-                // Optional posterize
                 if (_PosterizeLevel < 254.5)
                 {
                     half levels = (half)max(_PosterizeLevel, 2.0);

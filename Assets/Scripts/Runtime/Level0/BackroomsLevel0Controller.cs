@@ -9,14 +9,13 @@ using Vector3 = UnityEngine.Vector3;
 namespace Backrooms.Runtime.Level0
 {
     /// <summary>
-    /// T-104 runtime Level 0 controller for the pre-built, real-lightmapped Liminality lvl0.1 scene:
-    /// - Zero procedural room spawning, zero real-time FillLights, zero Decals, zero Beam,
-    ///   zero Hazmat, zero SSAO, zero DepthOfField / CameraDepthFocusHunt.
-    /// - 1:1 port of verified global FirstPersonController + CameraController movement constants:
-    ///   CharacterController H=2.0m, R=0.5m, Center=(0,0,0), stepOffset=0.30m, slopeLimit=45 deg,
-    ///   moveSpeed=3.0f, cameraSensitivity=400f (/1200f), lookSmoothness=20f, pitch=[-90, 90].
-    /// - Hosts BodyCamMotionRig, invisible FlashlightRig + Flicker, FOV-only CinematicZoomController,
-    ///   and Phase 2 UnlistedVhsController (single-pass RenderGraph VHS + UI overlay).
+    /// T-106 runtime Level 0 controller for the original 5-zone 26x20 Backrooms: Unlisted map:
+    /// - Drives Main Menu (live evolving Zone 1 camera) -> 1.2s Loading -> Playing -> Pause -> Eject.
+    /// - 1:1 Liminality movement constants (H=2.0m, R=0.5m, stepOffset=0.30m, slopeLimit=45 deg,
+    ///   walk=3.0, crouch=1.75, sprint=4.8, lookSmoothness=20, pitch=[-90, 90], FOV=70 default).
+    /// - 2.6m interact raycast to Level0Interactable / Doors / Breakers / Evidence / Checkpoints.
+    /// - Wires UnlistedCamcorderUI + Level0WorldDirector + UnlistedVhsController + BodyCamMotionRig
+    ///   + FlashlightRig + optional DEV GFX OVERLAY (Level0DiagnosticsHud).
     /// </summary>
     public sealed class BackroomsLevel0Controller : MonoBehaviour
     {
@@ -27,31 +26,36 @@ namespace Backrooms.Runtime.Level0
         public UniversalRendererData[] rendererDataAssets;
         public VolumeProfile globalVolumeProfile;
 
-        [Header("Phase 2 Single-Pass VHS Material (Resources/Materials)")]
+        [Header("Phase 2/3 Single-Pass VHS Material (Resources/Materials)")]
         public Material vhsUberMaterial;
 
-        [Header("Extracted lvl0.1.unity Spawn Transform")]
-        public Vector3 spawnPosition = Vector3.zero;
-        public float spawnEulerY;
+        [Header("World Director (original 26x20 map)")]
+        public Level0WorldDirector worldDirector;
+
+        [Header("Spawn Transform S (02,02)")]
+        public Vector3 spawnPosition = new Vector3(7.5f, 1.0f, 7.5f);
+        public float spawnEulerY = 38f;
 
         [Header("Audio Assets")]
         public AudioClip[] footstepClips;
         public AudioClip roomToneLoop;
 
-        [Header("Verified Movement Constants (Global FirstPersonController + CameraController)")]
+        [Header("Verified Movement Constants")]
         public float walkSpeed = 3.0f;
         public float crouchSpeed = 1.75f;
         public float sprintSpeed = 4.8f;
         public float lookSmoothness = 20f;
         public float mouseSensitivity = 200f;
-        public float standingEyeOffset = 0.77f; // Verified lvl0.1 Main Camera local Y above center (1.77m above feet)
-        public float crouchEyeOffset = 0.425f;  // 1.05m above feet with CrouchHeight=1.25m center=(0,0,0)
+        public float standingEyeOffset = 0.77f;
+        public float crouchEyeOffset = 0.425f;
 
         private const float DefaultGameplayFov = 70f;
         private const float StandingHeight = 2.0f;
         private const float CrouchHeight = 1.25f;
         private const float CapsuleRadius = 0.5f;
+        private const float InteractDistance = 2.6f;
 
+        private UnlistedCamcorderUI _ui;
         private Level0DiagnosticsHud _hud;
         private CharacterController _controller;
         private Transform _playerTf;
@@ -67,7 +71,7 @@ namespace Backrooms.Runtime.Level0
 
         private Volume _globalVolume;
         private ColorAdjustments _colorAdjust;
-        private float _baseExposure = 0.15f;
+        private float _baseExposure = 0.0f;
         private float _exposureOffsetTarget;
         private float _exposureOffsetCurrent;
 
@@ -85,6 +89,10 @@ namespace Backrooms.Runtime.Level0
         private float _stepAmp = 1f;
         private float _stepSide = 1f;
         private bool _isCrouching;
+        private bool _cameraShakeEnabled = true;
+
+        private Level0Interactable _focusedInteractable;
+        private float _raycastAccum;
 
         private void Start()
         {
@@ -94,6 +102,10 @@ namespace Backrooms.Runtime.Level0
             QualitySettings.maximumLODLevel = 0;
             Application.targetFrameRate = 60;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            Time.timeScale = 1f;
+
+            if (worldDirector == null)
+                worldDirector = FindFirstObjectByType<Level0WorldDirector>();
 
             _currentEyeOffset = standingEyeOffset;
             EnsureSteamAudioManager();
@@ -102,35 +114,172 @@ namespace Backrooms.Runtime.Level0
             StartGlobalRoomTone();
 
             int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
-            Debug.Log($"[T-104] Runtime boot complete | Spawn={spawnPosition} | BakedLightmaps={lmCount}");
+            Debug.Log($"[T-106] Runtime boot complete | Spawn={spawnPosition} | BakedLightmaps={lmCount} | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
+
+            _ui = new UnlistedCamcorderUI();
+            _ui.Initialize(worldDirector);
+            _ui.HighestCheckpoint = worldDirector != null ? worldDirector.HighestCheckpoint : 0;
+            _ui.TorchIsOn = _torch == null || _torch.IsOn;
 
             _hud = new Level0DiagnosticsHud
             {
                 ShowDiagnostics = false,
-                CurrentPresetIndex = 0,
-                TorchIsOn = _torch == null || _torch.IsOn,
+                ShowChrome = false,
+                CurrentPresetIndex = _ui.QualityPresetIndex,
+                CurrentZone = worldDirector != null ? worldDirector.CurrentZone : 1,
+                TorchIsOn = _ui.TorchIsOn,
                 FlickerEnabled = false,
-                VhsEnabled = true,
+                VhsEnabled = _ui.VhsEnabled,
                 FfwdEnabled = false,
-                CurrentFov = DefaultGameplayFov,
+                CurrentFov = _ui.CurrentFov,
                 CurrentRenderScale = presetBalanced != null ? presetBalanced.renderScale : 0.80f,
                 LightmapCount = lmCount
             };
-            _hud.OnQualityPresetSelected += ApplyQualityPreset;
-            _hud.OnFlickerToggled += enabled => _torchFlicker?.SetFlickerActive(enabled);
-            _hud.OnVhsToggled += enabled => _vhs?.SetMasterEnabled(enabled);
-            _hud.OnGlitchBurstPressed += () => _vhs?.TriggerGlitchBurst(0.95f, 0.85f);
-            _hud.OnFfwdToggled += enabled => _vhs?.SetFastForwardActive(enabled, 0.7f);
-            _hud.OnFovChanged += fov => _zoom?.SetBaseFov(fov);
 
+            WireUiAndDirector();
             WireZoomAndVhs();
-            ApplyQualityPreset(0);
+            ApplyQualityPreset(_ui.QualityPresetIndex);
+            PositionCameraForMenu();
             Physics.SyncTransforms();
         }
 
         private void OnDestroy()
         {
             _hud?.Dispose();
+            Time.timeScale = 1f;
+        }
+
+        private void WireUiAndDirector()
+        {
+            _ui.OnPlayRequested += BeginGameplayRun;
+            _ui.OnEjectRequested += HandleEjectToMenu;
+            _ui.OnPauseChanged += paused =>
+            {
+                Time.timeScale = paused ? 0f : 1f;
+                _vhs?.SetPauseMode(paused);
+            };
+            _ui.OnQualityChanged += ApplyQualityPreset;
+            _ui.OnVhsChanged += enabled =>
+            {
+                if (_hud != null) _hud.VhsEnabled = enabled;
+                _vhs?.SetMasterEnabled(enabled);
+            };
+            _ui.OnMotionBlurChanged += enabled => _vhs?.SetMotionBlurEnabled(enabled);
+            _ui.OnReduceFlickerChanged += enabled =>
+            {
+                _vhs?.SetReduceFlicker(enabled);
+                _torchFlicker?.SetReduceFlicker(enabled);
+            };
+            _ui.OnCameraShakeChanged += enabled => _cameraShakeEnabled = enabled;
+            _ui.OnFovChanged += fov =>
+            {
+                if (_hud != null) _hud.CurrentFov = fov;
+                _zoom?.SetBaseFov(fov);
+            };
+            _ui.OnDevOverlayChanged += enabled =>
+            {
+                if (_hud != null) _hud.ShowDiagnostics = enabled;
+            };
+            _ui.OnInteractPressed += TryInteractFocused;
+
+            _hud.OnQualityPresetSelected += idx =>
+            {
+                _ui.QualityPresetIndex = idx;
+                ApplyQualityPreset(idx);
+            };
+            _hud.OnTorchToggled += () =>
+            {
+                if (_torch != null)
+                {
+                    _torch.Toggle();
+                    _ui.TorchIsOn = _torch.IsOn;
+                    _hud.TorchIsOn = _torch.IsOn;
+                }
+            };
+            _hud.OnFlickerToggled += enabled => _torchFlicker?.SetFlickerActive(enabled);
+            _hud.OnVhsToggled += enabled =>
+            {
+                _ui.VhsEnabled = enabled;
+                _vhs?.SetMasterEnabled(enabled);
+            };
+            _hud.OnGlitchBurstPressed += () => _vhs?.TriggerGlitchBurst(0.90f, 0.85f);
+            _hud.OnFfwdToggled += enabled => _vhs?.SetFastForwardActive(enabled, 0.7f);
+            _hud.OnFovChanged += fov =>
+            {
+                _ui.CurrentFov = fov;
+                _zoom?.SetBaseFov(fov);
+            };
+
+            if (worldDirector != null)
+            {
+                worldDirector.playerTransform = _playerTf;
+                worldDirector.OnZoneChanged += (zone, stamp) =>
+                {
+                    if (_hud != null) _hud.CurrentZone = zone;
+                    _ui?.ShowZoneStamp(stamp, 8.0f);
+                };
+                worldDirector.OnSubtitleRequested += (text, dur) => _ui?.ShowSubtitle(text, dur);
+                worldDirector.OnAutofocusPulse += peak => _vhs?.TriggerAutofocusHunt(peak, 0.65f);
+                worldDirector.OnGlitchBurstRequested += dur => _vhs?.TriggerGlitchBurst(0.85f, dur);
+                worldDirector.OnWhiteBalanceShift += (dur, col) => _vhs?.TriggerFluorescentWhiteBalanceShift(1.0f);
+                worldDirector.OnStressExposureOffset += delta => _exposureOffsetTarget = delta;
+                worldDirector.OnCheckpointActivated += cp =>
+                {
+                    if (_ui != null) _ui.HighestCheckpoint = worldDirector.HighestCheckpoint;
+                };
+                worldDirector.OnLevel1ExitReached += () =>
+                {
+                    _ui?.ShowSubtitle("FLOOR 1 REACHED · END OF TAPE 00", 5.0f);
+                    _vhs?.TriggerGlitchBurst(0.65f, 1.2f);
+                };
+            }
+        }
+
+        private void BeginGameplayRun(bool resumeFromCheckpoint)
+        {
+            Time.timeScale = 1f;
+            if (worldDirector != null)
+            {
+                worldDirector.ResetRunForNewTape();
+                Vector3 dest = (resumeFromCheckpoint && worldDirector.HighestCheckpoint > 0)
+                    ? worldDirector.GetCheckpointSpawnPosition(worldDirector.HighestCheckpoint)
+                    : spawnPosition;
+
+                _controller.enabled = false;
+                _playerTf.position = dest;
+                _playerTf.rotation = Quaternion.Euler(0f, spawnEulerY, 0f);
+                _controller.enabled = true;
+            }
+            _cameraPitch = 0f;
+            _verticalVel = 0f;
+            _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
+            _headMountTf.localRotation = Quaternion.identity;
+            _bodyCamPivotTf.localPosition = Vector3.zero;
+            _bodyCamPivotTf.localRotation = Quaternion.identity;
+            _ui.RemainingTapeMinutes = 37f;
+            _vhs?.SetPauseMode(false);
+            Physics.SyncTransforms();
+        }
+
+        private void HandleEjectToMenu()
+        {
+            Time.timeScale = 1f;
+            _vhs?.SetPauseMode(false);
+            worldDirector?.AdvanceMenuMutation();
+            PositionCameraForMenu();
+        }
+
+        private void PositionCameraForMenu()
+        {
+            if (worldDirector != null && worldDirector.menuCameraAnchor != null && _playerTf != null && _headMountTf != null)
+            {
+                _controller.enabled = false;
+                _playerTf.position = worldDirector.menuCameraAnchor.position - new Vector3(0f, standingEyeOffset, 0f);
+                _playerTf.rotation = Quaternion.Euler(0f, worldDirector.menuCameraAnchor.eulerAngles.y, 0f);
+                _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
+                _headMountTf.localRotation = Quaternion.Euler(worldDirector.menuCameraAnchor.eulerAngles.x, 0f, 0f);
+                _controller.enabled = true;
+            }
         }
 
         private void EnsureSteamAudioManager()
@@ -149,9 +298,7 @@ namespace Backrooms.Runtime.Level0
             {
                 _globalVolume.sharedProfile = globalVolumeProfile;
                 if (_globalVolume.profile.TryGet(out _colorAdjust))
-                {
                     _baseExposure = _colorAdjust.postExposure.value;
-                }
             }
             UpdateVolumeNow();
         }
@@ -159,9 +306,7 @@ namespace Backrooms.Runtime.Level0
         private void UpdateVolumeNow()
         {
             if (VolumeManager.instance != null && _cameraTf != null)
-            {
                 VolumeManager.instance.Update(_cameraTf, ~0);
-            }
         }
 
         private void SpawnPlayerRig()
@@ -171,7 +316,6 @@ namespace Backrooms.Runtime.Level0
             player.transform.rotation = Quaternion.Euler(0f, spawnEulerY, 0f);
             _playerTf = player.transform;
 
-            // Exact verified Liminality CharacterController proportions
             _controller = player.AddComponent<CharacterController>();
             _controller.height = StandingHeight;
             _controller.radius = CapsuleRadius;
@@ -203,7 +347,7 @@ namespace Backrooms.Runtime.Level0
             _cam.fieldOfView = DefaultGameplayFov;
             _cam.allowHDR = false;
             _cam.allowMSAA = false;
-            _cam.backgroundColor = RenderSettings.fog ? RenderSettings.fogColor : Color.black;
+            _cam.backgroundColor = Color.black;
             _cam.clearFlags = CameraClearFlags.SolidColor;
             camObj.AddComponent<AudioListener>();
             camObj.AddComponent<SteamAudioListener>();
@@ -232,11 +376,18 @@ namespace Backrooms.Runtime.Level0
             if (_cam == null) return;
 
             _zoom = gameObject.AddComponent<CinematicZoomController>();
-            _zoom.Initialize(_cam, guiPos => _hud != null && _hud.IsPointOverHud(guiPos));
-            _zoom.SetBaseFov(DefaultGameplayFov);
+            _zoom.Initialize(_cam, guiPos => (_ui != null && _ui.IsPointOverHud(guiPos)) || (_hud != null && _hud.IsPointOverHud(guiPos)));
+            _zoom.SetBaseFov(_ui != null ? _ui.CurrentFov : DefaultGameplayFov);
 
             _vhs = gameObject.AddComponent<UnlistedVhsController>();
             _vhs.Initialize(vhsUberMaterial, rendererDataAssets);
+            if (_ui != null)
+            {
+                _vhs.SetMasterEnabled(_ui.VhsEnabled);
+                _vhs.SetMotionBlurEnabled(_ui.MotionBlurEnabled);
+                _vhs.SetReduceFlicker(_ui.ReduceFlickerEnabled);
+                _torchFlicker?.SetReduceFlicker(_ui.ReduceFlickerEnabled);
+            }
         }
 
         private void StartGlobalRoomTone()
@@ -253,22 +404,36 @@ namespace Backrooms.Runtime.Level0
 
         private void Update()
         {
-            float rawDt = Time.deltaTime;
-            float dt = Mathf.Min(rawDt, 0.05f);
-            if (_controller == null || _headMountTf == null || _hud == null) return;
+            float rawUnscaledDt = Time.unscaledDeltaTime;
+            _ui?.Tick(rawUnscaledDt);
+            _hud?.HandleDevTouchOnly(rawUnscaledDt);
 
-            TouchCommandState cmd = _hud.Sample(rawDt);
+            if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing)
+            {
+                _vhs?.SetTurnVelocity(0f, 0f, Mathf.Max(0.001f, rawUnscaledDt));
+                // Gentle handheld idle sway on Main Menu live camera
+                if (_ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.MainMenu && worldDirector != null && worldDirector.menuCameraAnchor != null)
+                {
+                    float sway = Mathf.Sin(Time.unscaledTime * 0.45f) * 1.6f;
+                    _headMountTf.localRotation = Quaternion.Euler(worldDirector.menuCameraAnchor.eulerAngles.x + Mathf.Sin(Time.unscaledTime * 0.31f) * 0.6f, sway, 0f);
+                }
+                return;
+            }
 
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (_controller == null || _headMountTf == null || dt <= 0f) return;
+
+            TouchCommandState cmd = _ui.SampleGameplayInput(rawUnscaledDt, out _);
             if (cmd.TorchToggled && _torch != null)
             {
                 _torch.Toggle();
-                _hud.TorchIsOn = _torch.IsOn;
+                _ui.TorchIsOn = _torch.IsOn;
+                if (_hud != null) _hud.TorchIsOn = _torch.IsOn;
             }
 
-            // Verified global FirstPersonController look smoothing & pitch clamp [-90, 90]
             _targetLook = cmd.LookDelta;
 #if UNITY_EDITOR || UNITY_STANDALONE
-            if (UnityEngine.Input.GetMouseButton(0) && (_hud == null || !_hud.IsPointOverHud(new Vector2(UnityEngine.Input.mousePosition.x, Screen.height - UnityEngine.Input.mousePosition.y))))
+            if (UnityEngine.Input.GetMouseButton(0) && !_ui.IsPointOverHud(new Vector2(UnityEngine.Input.mousePosition.x, Screen.height - UnityEngine.Input.mousePosition.y)) && !_hud.IsPointOverHud(new Vector2(UnityEngine.Input.mousePosition.x, Screen.height - UnityEngine.Input.mousePosition.y)))
             {
                 _targetLook += new Vector2(
                     UnityEngine.Input.GetAxis("Mouse X") * mouseSensitivity * dt,
@@ -284,16 +449,17 @@ namespace Backrooms.Runtime.Level0
                 _playerTf.Rotate(Vector3.up * _currentLook.x);
             }
 
-            // Crouch toggle with ceiling clearance SphereCast before standing back up
+            float yawDegPerSec = _currentLook.x / Mathf.Max(0.001f, dt);
+            float pitchDegPerSec = _currentLook.y / Mathf.Max(0.001f, dt);
+            _vhs?.SetTurnVelocity(yawDegPerSec, pitchDegPerSec, dt);
+
             bool wantCrouch = cmd.CrouchHeld;
             if (!wantCrouch && _isCrouching)
             {
                 float headRoomNeeded = StandingHeight - CrouchHeight;
                 Vector3 castStart = _playerTf.position + Vector3.up * (CrouchHeight * 0.5f - CapsuleRadius);
                 if (Physics.SphereCast(castStart, CapsuleRadius * 0.85f, Vector3.up, out _, headRoomNeeded, ~0, QueryTriggerInteraction.Ignore))
-                {
                     wantCrouch = true;
-                }
             }
             _isCrouching = wantCrouch;
 
@@ -302,7 +468,6 @@ namespace Backrooms.Runtime.Level0
             float targetEye = _isCrouching ? crouchEyeOffset : standingEyeOffset;
             _currentEyeOffset = Mathf.Lerp(_currentEyeOffset, targetEye, 1f - Mathf.Exp(-10f * dt));
 
-            // 1:1 Global FirstPersonController movement: normalized constant-speed vector once past deadzone
             float activeSpeed = _isCrouching ? crouchSpeed : (cmd.SprintHeld ? sprintSpeed : walkSpeed);
             Vector3 moveHoriz = (_playerTf.right * cmd.MoveAxes.x + _playerTf.forward * cmd.MoveAxes.y) * activeSpeed;
 
@@ -312,7 +477,7 @@ namespace Backrooms.Runtime.Level0
 
             float speed = new Vector2(_controller.velocity.x, _controller.velocity.z).magnitude;
             Vector2 headTarget = Vector2.zero;
-            if (_controller.isGrounded && speed > 0.25f)
+            if (_cameraShakeEnabled && _controller.isGrounded && speed > 0.25f)
             {
                 float strideLen = _isCrouching ? 0.75f : (cmd.SprintHeld ? 1.25f : 0.90f);
                 _bobPhase += speed * dt / strideLen * Mathf.PI;
@@ -328,13 +493,23 @@ namespace Backrooms.Runtime.Level0
                 float arc = Mathf.Sin(_bobPhase);
                 headTarget = new Vector2(_stepSide * arc * amp * 0.8f, arc * amp);
             }
+            else if (_controller.isGrounded && speed > 0.25f)
+            {
+                float strideLen = _isCrouching ? 0.75f : (cmd.SprintHeld ? 1.25f : 0.90f);
+                _bobPhase += speed * dt / strideLen * Mathf.PI;
+                if (_bobPhase >= Mathf.PI)
+                {
+                    _bobPhase %= Mathf.PI;
+                    PlayFootstep(_isCrouching, cmd.SprintHeld);
+                }
+            }
 
             float h = Mathf.Min(dt, 0.04f);
             _headVel += ((headTarget - _head) * 140f - _headVel * 17f) * h;
             _head += _headVel * h;
 
             _headMountTf.localPosition = new Vector3(0f, _currentEyeOffset, 0f);
-            _bodyCam?.SetMotionState(_controller.velocity, cmd.HasMoveTouch && cmd.MoveAxes.sqrMagnitude > 0.01f, _controller.isGrounded, _head);
+            _bodyCam?.SetMotionState(_controller.velocity, cmd.HasMoveTouch && cmd.MoveAxes.sqrMagnitude > 0.01f, _controller.isGrounded, _cameraShakeEnabled ? _head : Vector2.zero);
 
             _torch?.Tick(dt);
 
@@ -343,6 +518,45 @@ namespace Backrooms.Runtime.Level0
                 _exposureOffsetCurrent = Mathf.Lerp(_exposureOffsetCurrent, _exposureOffsetTarget, 1f - Mathf.Exp(-4.5f * dt));
                 _colorAdjust.postExposure.value = _baseExposure + _exposureOffsetCurrent;
                 UpdateVolumeNow();
+            }
+
+            // Periodic 2.6m interaction raycast (low frequency, zero GC)
+            _raycastAccum += dt;
+            if (_raycastAccum >= 0.08f)
+            {
+                _raycastAccum = 0f;
+                UpdateInteractRaycast();
+            }
+        }
+
+        private void UpdateInteractRaycast()
+        {
+            _focusedInteractable = null;
+            if (_cameraTf == null)
+            {
+                _ui.ActivePromptLabel = "";
+                return;
+            }
+            if (Physics.Raycast(_cameraTf.position, _cameraTf.forward, out RaycastHit hit, InteractDistance, ~0, QueryTriggerInteraction.Collide))
+            {
+                Level0Interactable inter = hit.collider.GetComponent<Level0Interactable>();
+                if (inter == null) inter = hit.collider.GetComponentInParent<Level0Interactable>();
+                if (inter != null && inter.CanInteract(worldDirector))
+                {
+                    _focusedInteractable = inter;
+                    _ui.ActivePromptLabel = inter.GetPrompt(worldDirector);
+                    return;
+                }
+            }
+            _ui.ActivePromptLabel = "";
+        }
+
+        private void TryInteractFocused()
+        {
+            if (_focusedInteractable != null && worldDirector != null)
+            {
+                _focusedInteractable.Interact(worldDirector);
+                UpdateInteractRaycast();
             }
         }
 
@@ -379,7 +593,8 @@ namespace Backrooms.Runtime.Level0
 
         private void OnGUI()
         {
-            if (_hud != null && _controller != null)
+            _ui?.Render();
+            if (_hud != null && _hud.ShowDiagnostics && _controller != null)
             {
                 _hud.Render(_playerTf.position, _controller.isGrounded);
             }

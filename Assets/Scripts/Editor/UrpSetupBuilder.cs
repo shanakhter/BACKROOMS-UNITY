@@ -9,15 +9,12 @@ using UnityEngine.Rendering.Universal;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// T-104 URP 17.7.0 Forward SDR presets matching Backrooms: Liminality runtime profile:
-    /// - ALL presets (Balanced / High / Ultra): SDR (supportsHDR = false), RenderingMode.Forward,
-    ///   MSAA = 1, DepthTexture = OFF, OpaqueTexture = OFF, DepthPriming = Disabled,
-    ///   MainLightShadows = OFF, AdditionalLightShadows = OFF, Cookie atlas = 256 (unused),
-    ///   SSAO = OFF, Decals = OFF, VolumeFrameworkUpdateMode = ViaScripting, SRP Batcher = ON,
-    ///   and a single RenderGraph FullScreenPassRendererFeature (UnlistedVhsPass, requirements = None).
-    /// - Balanced (default A71): renderScale = 0.80f
-    /// - High: renderScale = 0.95f
-    /// - Ultra: renderScale = 1.00f
+    /// T-106 URP 17.7.0 Forward SDR presets + native Unity 6000.7 Light Falloff Mode = Quadratic:
+    /// - Balanced: 0.80x | High: 0.95x | Ultra: 1.00x (all SDR, MSAA=1, Depth=OFF, Opaque=OFF,
+    ///   Shadows=OFF, SSAO=OFF, Decals=OFF, SRP Batcher=ON, VolumeFrameworkUpdateMode=ViaScripting).
+    /// - Single RenderGraph FullScreenPassRendererFeature (UnlistedVhsPass, requirements = None).
+    /// - Configures URP Global Settings Light Falloff Mode = Quadratic (and Use Exposure = false)
+    ///   via safe reflection + SerializedObject inspection so builds never hit renamed internal APIs.
     /// </summary>
     public static class UrpSetupBuilder
     {
@@ -37,9 +34,11 @@ namespace Backrooms.Editor
             public UniversalRenderPipelineAsset Ultra;
             public UniversalRendererData[] RendererDataAssets;
             public VolumeProfile GlobalVolume;
+            public bool QuadraticFalloffConfirmed;
+            public string FalloffLog;
         }
 
-        [MenuItem("Backrooms/Build T-104 SDR URP Presets")]
+        [MenuItem("Backrooms/Build T-106 SDR URP Presets")]
         public static UrpPresetBundle EnsureAllPresetsMenu()
         {
             Material vhsMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Resources/Materials/M_UnlistedVhsUber.mat");
@@ -50,7 +49,7 @@ namespace Backrooms.Editor
         {
             Directory.CreateDirectory(UrpDir);
 
-            UrpPresetBundle bundle;
+            UrpPresetBundle bundle = new UrpPresetBundle();
             UniversalRendererData balancedRd;
             UniversalRendererData highRd;
             UniversalRendererData ultraRd;
@@ -60,7 +59,7 @@ namespace Backrooms.Editor
                 BalancedRendererPath,
                 "URP_A71_Balanced",
                 "Renderer_A71_Balanced",
-                renderScale: 0.90f,
+                renderScale: 0.80f,
                 vhsUberMaterial,
                 out balancedRd);
 
@@ -86,13 +85,180 @@ namespace Backrooms.Editor
             bundle.GlobalVolume = CreateOrUpdateSdrVolumeProfile();
 
             GraphicsSettings.defaultRenderPipeline = bundle.Balanced;
+            bundle.QuadraticFalloffConfirmed = TryConfigureUrpQuadraticFalloff(out string falloffLog);
+            bundle.FalloffLog = falloffLog;
+
             AssignQualitySettings(bundle);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            Debug.Log("[Backrooms: Unlisted] T-104 SDR URP Forward presets built (HDR=OFF, Depth=OFF, Opaque=OFF, MSAA=1, Shadows=OFF, SSAO=OFF, Decals=OFF, UnlistedVhsPass=ON).");
+            Debug.Log($"[T-106][URP] Forward SDR presets built (0.80x / 0.95x / 1.00x, HDR=OFF, Depth=OFF, Opaque=OFF, MSAA=1, Shadows=OFF, SSAO=OFF, Decals=OFF) | Falloff={falloffLog}");
             return bundle;
+        }
+
+        public static bool TryConfigureUrpQuadraticFalloff(out string detailLog)
+        {
+            bool foundFalloff = false;
+            bool disabledExposure = false;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+
+            // Path 1: Inspect IRenderPipelineGraphicsSettings containers via reflection (Unity 6000.7 modular URP settings)
+            try
+            {
+                MethodInfo getMethod = typeof(GraphicsSettings).GetMethod(
+                    "GetRenderPipelineSettings",
+                    BindingFlags.Static | BindingFlags.Public,
+                    null,
+                    Type.EmptyTypes,
+                    null);
+
+                Assembly urpAsm = typeof(UniversalRenderPipelineAsset).Assembly;
+                Type[] types = urpAsm.GetTypes();
+                foreach (Type t in types)
+                {
+                    if (!typeof(IRenderPipelineGraphicsSettings).IsAssignableFrom(t) || t.IsAbstract || t.IsInterface)
+                        continue;
+
+                    object container = null;
+                    if (getMethod != null && getMethod.IsGenericMethodDefinition)
+                    {
+                        try
+                        {
+                            container = getMethod.MakeGenericMethod(t).Invoke(null, null);
+                        }
+                        catch
+                        {
+                            continue;
+                        }
+                    }
+                    if (container == null) continue;
+
+                    PropertyInfo[] props = t.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    foreach (PropertyInfo p in props)
+                    {
+                        if (p.Name.IndexOf("Falloff", StringComparison.OrdinalIgnoreCase) >= 0 && p.PropertyType.IsEnum)
+                        {
+                            foreach (string enumName in Enum.GetNames(p.PropertyType))
+                            {
+                                if (enumName.IndexOf("Quadratic", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    object val = Enum.Parse(p.PropertyType, enumName);
+                                    if (p.CanWrite)
+                                    {
+                                        p.SetValue(container, val);
+                                        foundFalloff = true;
+                                        sb.Append($"{t.Name}.{p.Name}={enumName}; ");
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        else if (p.Name.IndexOf("UseExposure", StringComparison.OrdinalIgnoreCase) >= 0 && p.PropertyType == typeof(bool) && p.CanWrite)
+                        {
+                            p.SetValue(container, false);
+                            disabledExposure = true;
+                            sb.Append($"{t.Name}.{p.Name}=false; ");
+                        }
+                    }
+
+                    FieldInfo[] fields = t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    foreach (FieldInfo f in fields)
+                    {
+                        if (f.Name.IndexOf("Falloff", StringComparison.OrdinalIgnoreCase) >= 0 && f.FieldType.IsEnum)
+                        {
+                            foreach (string enumName in Enum.GetNames(f.FieldType))
+                            {
+                                if (enumName.IndexOf("Quadratic", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    object val = Enum.Parse(f.FieldType, enumName);
+                                    f.SetValue(container, val);
+                                    foundFalloff = true;
+                                    sb.Append($"{t.Name}.{f.Name}={enumName}; ");
+                                    break;
+                                }
+                            }
+                        }
+                        else if (f.Name.IndexOf("UseExposure", StringComparison.OrdinalIgnoreCase) >= 0 && f.FieldType == typeof(bool))
+                        {
+                            f.SetValue(container, false);
+                            disabledExposure = true;
+                            sb.Append($"{t.Name}.{f.Name}=false; ");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.Append($"ReflectWarn={ex.Message}; ");
+            }
+
+            // Path 2: Walk SerializedObject of UniversalRenderPipelineGlobalSettings asset on disk so changes persist to YAML!
+            try
+            {
+                string[] guids = AssetDatabase.FindAssets("t:UniversalRenderPipelineGlobalSettings");
+                if (guids != null && guids.Length > 0)
+                {
+                    string gsPath = AssetDatabase.GUIDToAssetPath(guids[0]);
+                    UnityEngine.Object gsAsset = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(gsPath);
+                    if (gsAsset != null)
+                    {
+                        SerializedObject so = new SerializedObject(gsAsset);
+                        SerializedProperty it = so.GetIterator();
+                        bool dirty = false;
+                        while (it.NextVisible(true))
+                        {
+                            if (it.name.IndexOf("LightFalloff", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                it.name.IndexOf("FalloffMode", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                if (it.propertyType == SerializedPropertyType.Enum)
+                                {
+                                    for (int i = 0; i < it.enumNames.Length; i++)
+                                    {
+                                        if (it.enumNames[i].IndexOf("Quadratic", StringComparison.OrdinalIgnoreCase) >= 0)
+                                        {
+                                            it.enumValueIndex = i;
+                                            foundFalloff = true;
+                                            dirty = true;
+                                            sb.Append($"SO:{it.propertyPath}={it.enumNames[i]}; ");
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            else if (it.name.IndexOf("UseExposure", StringComparison.OrdinalIgnoreCase) >= 0 && it.propertyType == SerializedPropertyType.Boolean)
+                            {
+                                it.boolValue = false;
+                                disabledExposure = true;
+                                dirty = true;
+                                sb.Append($"SO:{it.propertyPath}=false; ");
+                            }
+                        }
+                        if (dirty)
+                        {
+                            so.ApplyModifiedPropertiesWithoutUndo();
+                            EditorUtility.SetDirty(gsAsset);
+                            AssetDatabase.SaveAssets();
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.Append($"SOWarn={ex.Message}; ");
+            }
+
+            if (!foundFalloff)
+            {
+                sb.Append("QuadraticFalloffPropertyNotFound(check URP 17.7.0 GlobalSettings); ");
+            }
+            if (!disabledExposure)
+            {
+                sb.Append("UseExposureToggleNotFound; ");
+            }
+
+            detailLog = sb.ToString().Trim();
+            return foundFalloff;
         }
 
         private static UniversalRenderPipelineAsset CreateOrUpdatePreset(
@@ -139,13 +305,13 @@ namespace Backrooms.Editor
             SerializedObject so = new SerializedObject(urp);
             SetIntProp(so, "m_UpscalingFilter", 0);
             SetIntProp(so, "m_StoreActionsOptimization", 0);
-            SetIntProp(so, "m_MainLightRenderingMode", 0); // Disabled / no real-time main light shadows
+            SetIntProp(so, "m_MainLightRenderingMode", 0);
             SetBoolProp(so, "m_MainLightShadowsSupported", false);
             SetIntProp(so, "m_MainLightShadowmapResolution", 256);
-            SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // PerPixel for 1 dynamic SpotLight
+            SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // PerPixel for 1 SpotLight + <=3 zone toggle Points
             SetBoolProp(so, "m_AdditionalLightShadowsSupported", false);
             SetIntProp(so, "m_AdditionalLightsShadowmapResolution", 256);
-            SetIntProp(so, "m_AdditionalLightsCookieResolution", 256); // Minimum valid URP enum; unused (no cookies)
+            SetIntProp(so, "m_AdditionalLightsCookieResolution", 256);
             SetIntProp(so, "m_SoftShadowQuality", 0);
             SetIntProp(so, "m_VolumeFrameworkUpdateMode", 1); // ViaScripting
             SetBoolProp(so, "m_EnableLODCrossFade", false);
@@ -208,14 +374,14 @@ namespace Backrooms.Editor
             profile.name = "GlobalVolumeProfile";
             AssetDatabase.CreateAsset(profile, VolumeProfilePath);
 
-            // T-105c SDR Bloom: crisp pure-white panel glow + subtle lens_dirt.png camcorder glint (zero wall/tile halos!)
+            // T-106 SDR Bloom matched cleanly to Main Camera Profile 2.asset (only lit diffusers glow softly)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 0.94f;
+            bloom.threshold.value = 0.95f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.26f;
+            bloom.intensity.value = 0.16f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.56f;
+            bloom.scatter.value = 0.45f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             bloom.downscale.overrideState = true;
@@ -228,16 +394,16 @@ namespace Backrooms.Editor
                 bloom.dirtTexture.overrideState = true;
                 bloom.dirtTexture.value = lensDirt;
                 bloom.dirtIntensity.overrideState = true;
-                bloom.dirtIntensity.value = 1.2f;
+                bloom.dirtIntensity.value = 0.65f;
             }
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
-            // Crisp Liminality-matched cool neutral SDR grading (keeps ceiling cool grey-white & walls vibrant yellow)
+            // Main Camera Profile.asset parity (cool neutral, postExposure 0.0 so zero blown highlights)
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.12f;
+            ca.postExposure.value = 0.0f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 5f;
+            ca.contrast.value = 4f;
             ca.saturation.overrideState = true;
             ca.saturation.value = 6f;
             AssetDatabase.AddObjectToAsset(ca, profile);
@@ -247,12 +413,12 @@ namespace Backrooms.Editor
             wb.temperature.value = -10f;
             AssetDatabase.AddObjectToAsset(wb, profile);
 
-            // Gentle bodycam barrel curve (lowered from 0.18 -> 0.06 so distant walls stay sharp without bilinear warp blur)
+            // Subtle camcorder barrel curve (keeps corridors razor crisp)
             LensDistortion lens = profile.Add<LensDistortion>(true);
             lens.intensity.overrideState = true;
-            lens.intensity.value = 0.06f;
+            lens.intensity.value = 0.08f;
             lens.scale.overrideState = true;
-            lens.scale.value = 1.02f;
+            lens.scale.value = 1.03f;
             AssetDatabase.AddObjectToAsset(lens, profile);
 
             Vignette vig = profile.Add<Vignette>(true);
@@ -262,9 +428,7 @@ namespace Backrooms.Editor
             vig.smoothness.value = 0.55f;
             AssetDatabase.AddObjectToAsset(vig, profile);
 
-            Debug.Log($"[T-105c][Volume] Bloom threshold=0.94 intensity=0.26 scatter=0.56 dirt={(lensDirt != null ? lensDirt.name : "NONE")}(1.2) | postExposure=0.12 contrast=5 saturation=6 temp=-10");
-
-            // NOTE: Zero Tonemapping, zero DepthOfField, zero MotionBlur, zero FilmGrain (VHS Uber draws grain in 1 pass!)
+            Debug.Log($"[T-106][Volume] Bloom thresh=0.95 int=0.16 scatter=0.45 dirt={(lensDirt != null ? lensDirt.name : "NONE")}(0.65) | postExp=0.0 contrast=4 sat=6 temp=-10");
             EditorUtility.SetDirty(profile);
             return profile;
         }

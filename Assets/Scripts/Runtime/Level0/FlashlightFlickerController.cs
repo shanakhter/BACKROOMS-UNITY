@@ -9,14 +9,15 @@ namespace Backrooms.Runtime.Level0
     /// </summary>
     public sealed class FlashlightFlickerController : MonoBehaviour
     {
-        [Header("Verified Fail / Flicker Specs")]
+        [Header("Verified Fail / Flicker Specs (Accessibility Capped <= 3 Hz)")]
         public bool flickerActive = false;
+        public bool reduceFlicker = false;
         public Vector2 timeBetweenFails = new Vector2(6f, 18f);
-        public Vector2 offDuration = new Vector2(0.2f, 0.8f);
-        public int flickerCountMin = 3;
-        public int flickerCountMax = 9;
-        public Vector2 flickerInterval = new Vector2(0.03f, 0.12f);
-        public Vector2 flickerIntensityMultiplier = new Vector2(0.05f, 0.6f);
+        public Vector2 offDuration = new Vector2(0.35f, 0.80f);
+        public int flickerCountMin = 2;
+        public int flickerCountMax = 5;
+        public Vector2 flickerInterval = new Vector2(0.34f, 0.55f); // Hard >= 0.34s (~2.9 Hz max flash rate!)
+        public Vector2 flickerIntensityMultiplier = new Vector2(0.25f, 0.72f);
 
         [Header("Optional Range-Burst Mode (FlashlightZoneToggle)")]
         public bool enableRangeBursts = false;
@@ -100,9 +101,23 @@ namespace Backrooms.Runtime.Level0
             RangeOverride = -1f;
         }
 
+        public void SetReduceFlicker(bool enabled)
+        {
+            reduceFlicker = enabled;
+            if (enabled)
+            {
+                IntensityMultiplier = 1f;
+                ForceOff = false;
+                RangeOverride = -1f;
+                _failPhase = FailPhase.Waiting;
+                _rangePhase = RangePhase.Waiting;
+                PushModulators();
+            }
+        }
+
         private void Update()
         {
-            if (_rig == null || !_rig.IsOn)
+            if (_rig == null || !_rig.IsOn || reduceFlicker)
             {
                 bool hadMod = ForceOff || RangeOverride > 0f || Mathf.Abs(IntensityMultiplier - 1f) > 0.001f;
                 IntensityMultiplier = 1f;
@@ -152,7 +167,7 @@ namespace Backrooms.Runtime.Level0
                     _failFlickersLeft = UnityEngine.Random.Range(flickerCountMin, flickerCountMax + 1);
                     _failPhase = FailPhase.Flickering;
                     IntensityMultiplier = UnityEngine.Random.Range(flickerIntensityMultiplier.x, flickerIntensityMultiplier.y);
-                    _failTimer = UnityEngine.Random.Range(flickerInterval.x, flickerInterval.y);
+                    _failTimer = Mathf.Max(0.34f, UnityEngine.Random.Range(flickerInterval.x, flickerInterval.y));
                     break;
 
                 case FailPhase.Flickering:
@@ -164,7 +179,7 @@ namespace Backrooms.Runtime.Level0
                     else
                     {
                         IntensityMultiplier = UnityEngine.Random.Range(flickerIntensityMultiplier.x, flickerIntensityMultiplier.y);
-                        _failTimer = UnityEngine.Random.Range(flickerInterval.x, flickerInterval.y);
+                        _failTimer = Mathf.Max(0.34f, UnityEngine.Random.Range(flickerInterval.x, flickerInterval.y));
                     }
                     break;
             }
@@ -188,7 +203,7 @@ namespace Backrooms.Runtime.Level0
                     _rangeFlickerHigh = false;
                     _rangePhase = RangePhase.Flickering;
                     RangeOverride = -1f;
-                    _rangeTimer = UnityEngine.Random.Range(rangeFlickerInterval.x, rangeFlickerInterval.y);
+                    _rangeTimer = Mathf.Max(0.34f, UnityEngine.Random.Range(rangeFlickerInterval.x, rangeFlickerInterval.y));
                     break;
 
                 case RangePhase.Flickering:
@@ -201,7 +216,7 @@ namespace Backrooms.Runtime.Level0
                     {
                         _rangeFlickerHigh = !_rangeFlickerHigh;
                         RangeOverride = _rangeFlickerHigh ? maxRange : -1f;
-                        _rangeTimer = UnityEngine.Random.Range(rangeFlickerInterval.x, rangeFlickerInterval.y);
+                        _rangeTimer = Mathf.Max(0.34f, UnityEngine.Random.Range(rangeFlickerInterval.x, rangeFlickerInterval.y));
                     }
                     break;
             }

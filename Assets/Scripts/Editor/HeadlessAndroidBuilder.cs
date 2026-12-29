@@ -57,9 +57,11 @@ namespace Backrooms.Editor
 
                 UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
 
-                // Assemble Boot.unity with REAL baked Liminality Level 0 scene!
+                // Assemble Boot.unity with original 5-zone 26x20 Level 0 map & uncompressed ATrous baked lightmaps!
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                LiminalityLevel0SceneBuilder.BuildResultStats lmStats = LiminalityLevel0SceneBuilder.BuildAndBakeLevel0Scene(scene, ScenePath);
+                UnlistedLevel0MapBuilder.BuildResultStats lmStats = UnlistedLevel0MapBuilder.BuildAndBakeLevel0Scene(scene, ScenePath);
+
+                Level0WorldDirector director = UnityEngine.Object.FindFirstObjectByType<Level0WorldDirector>();
 
                 GameObject ctrlGo = new GameObject("BackroomsLevel0Controller");
                 BackroomsLevel0Controller ctrl = ctrlGo.AddComponent<BackroomsLevel0Controller>();
@@ -69,6 +71,7 @@ namespace Backrooms.Editor
                 ctrl.rendererDataAssets = urp.RendererDataAssets;
                 ctrl.globalVolumeProfile = urp.GlobalVolume;
                 ctrl.vhsUberMaterial = vhsUberMat;
+                ctrl.worldDirector = director;
                 ctrl.spawnPosition = lmStats.SpawnPos;
                 ctrl.spawnEulerY = lmStats.SpawnRot.eulerAngles.y;
                 ctrl.footstepClips = LoadFootsteps();
@@ -77,12 +80,26 @@ namespace Backrooms.Editor
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
-                Debug.Log("=== [T-105 PRE-BUILD VERIFICATION] ===");
-                Debug.Log($"  Liminality Objects={lmStats.ObjectsPlaced} | GIStaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt}");
-                Debug.Log($"  BakedLights={lmStats.LightsBaked} | Lightmaps={lmStats.LightmapCount} | BakeSeconds={lmStats.BakeSeconds:F1}s | UV2Generated={lmStats.Uv2GeneratedCount} | UV2Missing={lmStats.Uv2MissingCount}");
-                Debug.Log($"  BoundsMin={lmStats.BoundsMin} | BoundsMax={lmStats.BoundsMax} | Spawn={lmStats.SpawnPos}");
-                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | OverlayPass=REMOVED");
-                Debug.Log("======================================");
+                // T-106 §7 Pre-Build Self-Tests
+                if (!lmStats.AmbientIsZero) throw new Exception("[T-106 ASSERT] RenderSettings ambient must be 0!");
+                if (!lmStats.FogIsOff) throw new Exception("[T-106 ASSERT] RenderSettings.fog must be false!");
+                if (lmStats.LightmapCount <= 0) throw new Exception("[T-106 ASSERT] Lightmap count must be > 0!");
+                if (!lmStats.CompressionIsNone) throw new Exception("[T-106 ASSERT] LightmapCompression must be None!");
+                if (lmStats.Uv2MissingCount > 0) throw new Exception($"[T-106 ASSERT] {lmStats.Uv2MissingCount} static renderers missing UV2!");
+                if (lmStats.MicroDetailsPlaced < 15) throw new Exception($"[T-106 ASSERT] Expected 15 micro-details, got {lmStats.MicroDetailsPlaced}!");
+                if (vhsUberMat == null || vhsUberMat.shader == null || vhsUberMat.shader.name != "Hidden/Unlisted/VhsUber")
+                    throw new Exception("[T-106 ASSERT] M_UnlistedVhsUber.mat or Hidden/Unlisted/VhsUber shader missing!");
+                if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
+                    throw new Exception("[T-106 ASSERT] com.unity.ugui must NOT be present in Packages/manifest.json!");
+
+                Debug.Log("=== [T-106 PRE-BUILD VERIFICATION PASSED] ===");
+                Debug.Log($"  Map=26x20 (5 zones) | Objects={lmStats.ObjectsPlaced} | GIStaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt} | MicroDetails={lmStats.MicroDetailsPlaced}");
+                Debug.Log($"  AmbientZero={lmStats.AmbientIsZero} | FogOff={lmStats.FogIsOff} | Falloff=({urp.FalloffLog})");
+                Debug.Log($"  BakedLights={lmStats.LightsBaked} | DynamicPoolRegistered={lmStats.DynamicLightsRegistered} (runtime cap<=3 + 1 torch <= 4)");
+                Debug.Log($"  Lightmaps={lmStats.LightmapCount} | Comp=None({lmStats.CompressionIsNone}) | BakeSeconds={lmStats.BakeSeconds:F1}s | UV2Present={lmStats.Uv2GeneratedCount} | UV2Missing={lmStats.Uv2MissingCount}");
+                Debug.Log($"  BoundsMin={lmStats.SceneBounds.min} | BoundsMax={lmStats.SceneBounds.max} | Spawn={lmStats.SpawnPos}");
+                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | AlwaysIncluded=YES");
+                Debug.Log("=============================================");
 
                 BuildPlayerOptions options = new BuildPlayerOptions
                 {
@@ -215,20 +232,27 @@ namespace Backrooms.Editor
         private static Material BuildVhsUberMaterial(string path)
         {
             Shader sh = Shader.Find("Hidden/Unlisted/VhsUber");
-            if (sh == null) throw new Exception("[T-105] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
+            if (sh == null) throw new Exception("[T-106] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) mat = new Material(sh);
             mat.shader = sh;
-            mat.SetFloat("_GrainStrength", 0.036f);
-            mat.SetFloat("_ScanlineStrength", 0.048f);
+            mat.SetFloat("_GrainStrength", 0.024f);
+            mat.SetFloat("_ScanlineStrength", 0.038f);
             mat.SetFloat("_ScanlineCount", 360f);
-            mat.SetFloat("_Grayscale", 0.08f);
-            mat.SetFloat("_ChromaAmount", 0.0012f);
-            mat.SetFloat("_TrackingStrength", 0.06f);
-            mat.SetFloat("_TrackingSpeed", 0.16f);
+            mat.SetFloat("_Grayscale", 0.06f);
+            mat.SetFloat("_ChromaAmount", 0.0007f);
+            mat.SetFloat("_TrackingStrength", 0.0f);
+            mat.SetFloat("_TrackingSpeed", 0.22f);
             mat.SetFloat("_TearIntensity", 0f);
             mat.SetFloat("_LineJitter", 0f);
             mat.SetFloat("_FfwdIntensity", 0f);
+            mat.SetFloat("_PauseMode", 0f);
+            mat.SetVector("_MotionBlurDir", Vector4.zero);
+            mat.SetFloat("_FocusBlurAmount", 0f);
+            mat.SetFloat("_CcdSmearStrength", 0.035f);
+            mat.SetFloat("_SmearThreshold", 0.90f);
+            mat.SetColor("_AwbTint", Color.white);
+            mat.SetFloat("_ExposureGain", 1.0f);
             mat.SetFloat("_PosterizeLevel", 255f);
             SaveMat(mat, path);
             return mat;
