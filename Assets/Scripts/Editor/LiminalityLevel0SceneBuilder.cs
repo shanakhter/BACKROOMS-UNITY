@@ -1134,8 +1134,8 @@ namespace Backrooms.Editor
             ls.lightmapper = LightingSettings.Lightmapper.ProgressiveCPU;
             ls.directionalityMode = LightmapsMode.NonDirectional;
             ls.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            ls.lightmapResolution = 16.0f;
-            ls.lightmapMaxSize = 2048;
+            ls.lightmapResolution = 10.0f;
+            ls.lightmapMaxSize = 1024;
             ls.lightmapPadding = 4;
             // Uncompressed eliminates pink/green/black compression blotches in shadowed zones!
             ls.lightmapCompression = LightmapCompression.None;
@@ -1147,11 +1147,12 @@ namespace Backrooms.Editor
             ls.aoExponentIndirect = 0.75f;
 
             // Natural warm yellow bounce (2 bounces, indirectScale 0.85, albedoBoost 1.15) while ambient=0 keeps dark zones #000000
+            // Tuned power-of-2 samples (32/128/16 @ res=10) finish cleanly in ~15-22 min on 4-core CI (vs 3-4h at res=16/512!)
             ls.maxBounces = 2;
             ls.albedoBoost = 1.15f;
-            ls.directSampleCount = 64;
-            ls.indirectSampleCount = 384;
-            ls.environmentSampleCount = 32;
+            ls.directSampleCount = 32;
+            ls.indirectSampleCount = 128;
+            ls.environmentSampleCount = 16;
             ls.indirectScale = 0.85f;
 
             // Edge-preserving ATrous filtering (direct=1, indirect=2, ao=1) + DenoiserType.None
