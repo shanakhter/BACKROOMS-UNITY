@@ -52,7 +52,7 @@ namespace Backrooms.Runtime.AI
         private Transform _playerTf;
         private Camera _playerCam;
         private BTNode _tree;
-        private readonly NavMeshPath _pathCache = new NavMeshPath();
+        private NavMeshPath _pathCache;
 
         private bool _blackoutMode;
         private bool _roomOutageActive;
@@ -66,6 +66,7 @@ namespace Backrooms.Runtime.AI
 
         private void Awake()
         {
+            _pathCache = new NavMeshPath();
             _agent = GetComponent<NavMeshAgent>();
             _agent.autoTraverseOffMeshLink = false;
             _agent.updatePosition = true;
@@ -189,6 +190,7 @@ namespace Backrooms.Runtime.AI
 
         private float CalculatePathLength(Vector3 targetPos)
         {
+            if (_pathCache == null) _pathCache = new NavMeshPath();
             if (!_agent.CalculatePath(targetPos, _pathCache) || _pathCache.status == NavMeshPathStatus.PathInvalid)
                 return 9999f;
 

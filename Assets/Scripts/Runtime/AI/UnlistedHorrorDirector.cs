@@ -49,11 +49,12 @@ namespace Backrooms.Runtime.AI
         public event Action OnPlayerCaught;
 
         private float _phaseTimer;
-        private readonly NavMeshPath _pathCache = new NavMeshPath();
+        private NavMeshPath _pathCache;
         private float _stuckRelocateTimer;
 
         private void Awake()
         {
+            _pathCache = new NavMeshPath();
             if (primaryEntity != null)
             {
                 primaryEntity.OnPlayerCaught += HandleEntityCaughtPlayer;
@@ -186,6 +187,7 @@ namespace Backrooms.Runtime.AI
                 if (!behind && !occluded)
                     continue;
 
+                if (_pathCache == null) _pathCache = new NavMeshPath();
                 if (NavMesh.CalculatePath(hit.position, pPos, NavMesh.AllAreas, _pathCache) &&
                     _pathCache.status == NavMeshPathStatus.PathComplete)
                 {

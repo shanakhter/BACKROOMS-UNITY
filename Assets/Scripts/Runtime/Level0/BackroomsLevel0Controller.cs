@@ -184,7 +184,6 @@ namespace Backrooms.Runtime.Level0
                 go.transform.SetParent(poolRoot.transform, false);
                 Light l = go.AddComponent<Light>();
                 l.type = LightType.Point;
-                l.lightmapBakeType = LightmapBakeType.Realtime;
                 l.color = new Color(0.96f, 0.94f, 0.86f, 1f);
                 l.intensity = 0.85f;
                 l.range = 9.0f;
