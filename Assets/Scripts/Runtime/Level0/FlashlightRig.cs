@@ -22,10 +22,10 @@ namespace Backrooms.Runtime.Level0
         public float followPosSpeed = 12f;
         public float followRotSpeed = 6f;
 
-        [Header("Verified Liminality SpotLight Defaults")]
-        public Color lightColor = Color.white;
-        public float baseIntensity = 1.0f;
-        public float baseRange = 9.0f;
+        [Header("URP Linear Compensated BodyCam SpotLight")]
+        public Color lightColor = new Color(1.0f, 0.97f, 0.90f, 1.0f);
+        public float baseIntensity = 2.0f;
+        public float baseRange = 12.0f;
         public float spotAngle = 54f;
         public float innerSpotAngle = 28f;
 

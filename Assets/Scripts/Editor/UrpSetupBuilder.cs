@@ -208,35 +208,43 @@ namespace Backrooms.Editor
             profile.name = "GlobalVolumeProfile";
             AssetDatabase.CreateAsset(profile, VolumeProfilePath);
 
-            // T-105b SDR Bloom: threshold 0.97 + tight intensity 0.14 so ONLY the 0.99 Unlit light panel glows softly (zero tile/wall halos!)
+            // T-105c SDR Bloom: crisp pure-white panel glow + subtle lens_dirt.png camcorder glint (zero wall/tile halos!)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 0.97f;
+            bloom.threshold.value = 0.94f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.14f;
+            bloom.intensity.value = 0.26f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.45f;
+            bloom.scatter.value = 0.56f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             bloom.downscale.overrideState = true;
             bloom.downscale.value = BloomDownscaleMode.Half;
             bloom.maxIterations.overrideState = true;
             bloom.maxIterations.value = 4;
+            Texture2D lensDirt = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/LiminalityPort/Textures/lens_dirt.png");
+            if (lensDirt != null)
+            {
+                bloom.dirtTexture.overrideState = true;
+                bloom.dirtTexture.value = lensDirt;
+                bloom.dirtIntensity.overrideState = true;
+                bloom.dirtIntensity.value = 1.2f;
+            }
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
-            // Cohesive found-footage SDR ColorGrading (0.0 exposure stops blowing out baked corridors!)
+            // Crisp Liminality-matched cool neutral SDR grading (keeps ceiling cool grey-white & walls vibrant yellow)
             ColorAdjustments ca = profile.Add<ColorAdjustments>(true);
             ca.postExposure.overrideState = true;
-            ca.postExposure.value = 0.0f;
+            ca.postExposure.value = 0.12f;
             ca.contrast.overrideState = true;
-            ca.contrast.value = 2f;
+            ca.contrast.value = 5f;
             ca.saturation.overrideState = true;
-            ca.saturation.value = 4f;
+            ca.saturation.value = 6f;
             AssetDatabase.AddObjectToAsset(ca, profile);
 
             WhiteBalance wb = profile.Add<WhiteBalance>(true);
             wb.temperature.overrideState = true;
-            wb.temperature.value = -4f;
+            wb.temperature.value = -10f;
             AssetDatabase.AddObjectToAsset(wb, profile);
 
             // Gentle bodycam barrel curve (lowered from 0.18 -> 0.06 so distant walls stay sharp without bilinear warp blur)
@@ -249,12 +257,12 @@ namespace Backrooms.Editor
 
             Vignette vig = profile.Add<Vignette>(true);
             vig.intensity.overrideState = true;
-            vig.intensity.value = 0.16f;
+            vig.intensity.value = 0.14f;
             vig.smoothness.overrideState = true;
             vig.smoothness.value = 0.55f;
             AssetDatabase.AddObjectToAsset(vig, profile);
 
-            Debug.Log("[T-105b][Volume] Bloom threshold=0.97 intensity=0.14 scatter=0.45 | postExposure=0.0 contrast=2 saturation=4 temp=-4");
+            Debug.Log($"[T-105c][Volume] Bloom threshold=0.94 intensity=0.26 scatter=0.56 dirt={(lensDirt != null ? lensDirt.name : "NONE")}(1.2) | postExposure=0.12 contrast=5 saturation=6 temp=-10");
 
             // NOTE: Zero Tonemapping, zero DepthOfField, zero MotionBlur, zero FilmGrain (VHS Uber draws grain in 1 pass!)
             EditorUtility.SetDirty(profile);

@@ -29,13 +29,13 @@ namespace Backrooms.Editor
         public const string LightingSettingsAssetPath = "Assets/Generated/Level0/Level0_LightingSettings.asset";
 
         private const float SpatialChunkSizeMeters = 64f;
-        private const float CeilingLightYOffset = -0.12f;
-        private const float UrpSpotIntensityMultiplier = 1.65f;
-        private const float UrpSpotRangeMultiplier = 1.15f;
-        private const float UrpSpotMinRange = 12.0f;
-        private const float UrpSpotOuterAngle = 148f;
-        private const float UrpSpotInnerAngle = 72f;
-        private const float UrpSpotBounceIntensity = 1.0f;
+        private const float CeilingLightYOffset = -0.15f;
+        private const float UrpSpotIntensityMultiplier = 3.20f;
+        private const float UrpSpotRangeMultiplier = 1.75f;
+        private const float UrpSpotMinRange = 18.0f;
+        private const float UrpSpotOuterAngle = 165f;
+        private const float UrpSpotInnerAngle = 110f;
+        private const float UrpSpotBounceIntensity = 1.35f;
 
         [Serializable]
         public sealed class LayoutData
@@ -413,7 +413,7 @@ namespace Backrooms.Editor
             float maxFinalInt = float.MinValue;
             float minFinalRng = float.MaxValue;
             float maxFinalRng = float.MinValue;
-            Color warmFluorescent = new Color(1.0f, 0.94f, 0.78f, 1.0f);
+            Color lightTint = Color.white;
             Quaternion downwardRot = Quaternion.LookRotation(Vector3.down, Vector3.forward);
             if (layout.lights != null)
             {
@@ -429,7 +429,8 @@ namespace Backrooms.Editor
                     Light lt = lgo.AddComponent<Light>();
                     lt.type = LightType.Spot;
                     Color rawCol = ArrToColor(le.color, Color.white);
-                    lt.color = Color.Lerp(rawCol, warmFluorescent, 0.35f);
+                    // Pure crisp white fluorescent (keeps ceiling tiles cool neutral white & walls vibrant yellow like Liminality!)
+                    lt.color = Color.Lerp(rawCol, lightTint, 0.85f);
 
                     float baseIntensity = Mathf.Max(0.05f, le.intensity);
                     lt.intensity = baseIntensity * UrpSpotIntensityMultiplier;
@@ -570,8 +571,8 @@ namespace Backrooms.Editor
                     if (lightMat == null) lightMat = new Material(unlit);
                     else lightMat.shader = unlit;
 
-                    // Cleanest brightest rectangle on ceiling; crosses Bloom threshold 0.97 lightly while tiles never bloom
-                    lightMat.SetColor("_BaseColor", new Color(0.99f, 0.97f, 0.89f, 1.0f));
+                    // Pure crisp white fluorescent panel matching Backrooms: Liminality (clearly brightest surface on ceiling!)
+                    lightMat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 1.0f, 1.0f));
                     if (!string.IsNullOrEmpty(e.emTex))
                     {
                         Texture2D emTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.emTex}");
@@ -593,19 +594,19 @@ namespace Backrooms.Editor
                 if (mat == null) mat = new Material(chosen);
                 else mat.shader = chosen;
 
-                // Soften stark white/lemon raw albedos so faint Backrooms damask wallpaper reads cleanly without clipping
+                // Preserve crisp Liminality albedos (neutral cool-white ceiling tiles & vivid classic yellow wallpaper)
                 Color baseCol = ArrToColor(e.baseColor, Color.white);
                 if (isRoof)
                 {
-                    baseCol = new Color(baseCol.r * 0.86f, baseCol.g * 0.84f, baseCol.b * 0.76f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.96f, baseCol.g * 0.96f, baseCol.b * 0.97f, baseCol.a);
                 }
                 else if (isWall)
                 {
-                    baseCol = new Color(baseCol.r * 0.86f, baseCol.g * 0.82f, baseCol.b * 0.68f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.98f, baseCol.g * 0.97f, baseCol.b * 0.94f, baseCol.a);
                 }
                 else if (isCarpet)
                 {
-                    baseCol = new Color(baseCol.r * 0.88f, baseCol.g * 0.85f, baseCol.b * 0.76f, baseCol.a);
+                    baseCol = new Color(baseCol.r * 0.96f, baseCol.g * 0.95f, baseCol.b * 0.92f, baseCol.a);
                 }
                 mat.SetColor("_BaseColor", baseCol);
 
@@ -828,19 +829,22 @@ namespace Backrooms.Editor
 
         private static void ApplyRenderSettings(RenderSettingsData rs)
         {
-            // Lighter warm-olive haze keeps distant corridors crisp and readable before fading softly at far range
+            // Subtle neutral warm-grey haze (matches Liminality brightness without muddy brown wash)
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.24f, 0.22f, 0.14f, 1.0f);
-            RenderSettings.fogDensity = 0.010f;
+            RenderSettings.fogColor = new Color(0.50f, 0.49f, 0.44f, 1.0f);
+            RenderSettings.fogDensity = 0.008f;
 
-            // Even warm-olive ambient base (~0.06 linear equator) keeps shadowed pillar faces smooth without crushing black
+            // CRITICAL Trilight normal mapping:
+            //   Sky (+Y)     -> floors
+            //   Equator (0)  -> vertical walls
+            //   Ground (-Y)  -> downward-facing CEILING tiles! Raised to cool neutral grey-white matching Liminality!
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.30f, 0.28f, 0.20f, 1.0f);
-            RenderSettings.ambientEquatorColor = new Color(0.26f, 0.24f, 0.17f, 1.0f);
-            RenderSettings.ambientGroundColor = new Color(0.19f, 0.17f, 0.12f, 1.0f);
+            RenderSettings.ambientSkyColor = new Color(0.58f, 0.58f, 0.56f, 1.0f);
+            RenderSettings.ambientEquatorColor = new Color(0.56f, 0.56f, 0.54f, 1.0f);
+            RenderSettings.ambientGroundColor = new Color(0.68f, 0.69f, 0.71f, 1.0f);
             RenderSettings.ambientIntensity = 1.0f;
-            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.20f, rs.reflectionIntensity) : 0.25f;
+            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.25f, rs.reflectionIntensity) : 0.30f;
             RenderSettings.skybox = null;
         }
 
@@ -927,20 +931,21 @@ namespace Backrooms.Editor
             ls.lightmapResolution = 10.0f;
             ls.lightmapMaxSize = 1024;
             ls.lightmapPadding = 4;
-            ls.lightmapCompression = LightmapCompression.NormalQuality;
+            // HighQuality stops NormalQuality dark-end red/black blocky compression artifacts on shadowed walls!
+            ls.lightmapCompression = LightmapCompression.HighQuality;
 
-            // Tight 0.45m contact AO grounds pillar bases & corners cleanly without muddying wall centers
+            // Gentle tight contact AO grounds corners cleanly without muddying ceiling tiles or walls
             ls.ao = true;
-            ls.aoMaxDistance = 0.45f;
-            ls.aoExponentIndirect = 1.0f;
-            ls.aoExponentDirect = 0.50f;
+            ls.aoMaxDistance = 0.35f;
+            ls.aoExponentIndirect = 0.50f;
+            ls.aoExponentDirect = 0.25f;
 
-            // 1 bounce + high samples eliminates Monte Carlo camouflage/leopard-spot noise at the source
-            ls.maxBounces = 1;
+            // 2 bounces @ 256spp + OpenImageDenoise + ATrous gives clean bright neutral ceilings & warm yellow bounce
+            ls.maxBounces = 2;
             ls.directSampleCount = 64;
-            ls.indirectSampleCount = 384;
+            ls.indirectSampleCount = 256;
             ls.environmentSampleCount = 64;
-            ls.indirectScale = 0.80f;
+            ls.indirectScale = 1.00f;
 
             // Edge-preserving ATrous filtering (kills Gaussian bleeding across wall seams & corners!)
             // Note: Unity 6 maps filteringAtrousPositionSigmaDirect->IndirectSigma(0..2), Indirect->AORadius(0..5), AO->DirectSigma(0..2)

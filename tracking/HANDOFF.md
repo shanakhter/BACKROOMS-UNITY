@@ -25,3 +25,11 @@
 
 ## Next Step
 - Re-run `fix_t101_textures.py` (using AO + 6×6 T-bar seam mask), commit `[Phase-1][T-101]`, push, trigger `build-android.yml`, inspect logs/APK, and verify **55–60 FPS** on Samsung Galaxy A71 4G.
+
+## Locked Plan — Lightmap Baking (`T-105b` → `T-106`, Approved 2026-12-29)
+- **Architecture kept locked:** Unity `6000.7.0f1` | URP `17.7.0` **Forward SDR** (no HDR, no SSAO, no real-time shadows) | single-pass RenderGraph `UnlistedVhsUber` (`59.5 FPS / 16.8 ms` verified on Samsung Galaxy A71 4G with `VHS: ON`) | `ASTC_4x4`, `anisoLevel = 16`, `Trilinear`, `mipMapBias = -0.35` (`-0.15` normals), `QualitySettings.anisotropicFiltering = ForceEnable`.
+- **Right now (`T-105b`):** Leave as-is — `NonDirectional`, `maxBounces = 1`, `direct = 64`, `indirect = 512` (Unity rounded `384 -> 512`), `env = 64`, `res = 10`, `aoMaxDistance = 0.45`, `ATrous` + Intel `OpenImageDenoise` (verified `libOpenImageDenoise.so + AVX`), downward-facing `Baked Spot` ceiling lights (`148°` outer / `72°` inner, `1.65–2.00`), `Bloom 0.97 / 0.14 / 0.45`, `timeout-minutes: 90` (`~34.8 min` bake + `~15 min` IL2CPP).
+- **Phase 3 / Final Level 0 Map (`T-106`):**
+  - Use **`512–1,024 spp` indirect** (do NOT waste ~5 hrs on `4,096 spp`), **`lightmapResolution = 16–20`** (sharper shadows at pillar bases, doorways, and corners), **`maxBounces = 2`** (richer warm yellow bounce onto ceilings/corners), **`ATrous` + `OpenImageDenoise`**.
+  - **Bake-once workflow:** Bake the finished `T-106` lightmaps **once** and save/reuse the baked light files (`Lightmap-*.exr` + `LightingData.asset` / baked scene artifact) so normal code and gameplay APK builds skip re-baking and finish in **`~8–10 minutes`**.
+  - Also in `T-106`: add real `LODGroup`s on detailed props, troffers, and Hazmat rigs (not on 2-tri flat walls), and evaluate Yasu PBR striped wallpaper + dark rubber baseboards alongside calibrated `lvl0.1` lighting.
