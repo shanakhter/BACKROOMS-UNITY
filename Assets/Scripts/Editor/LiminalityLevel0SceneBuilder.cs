@@ -292,18 +292,18 @@ namespace Backrooms.Editor
                         {
                             // Enforce strict 1:1 square proportion on individual emissive ceiling fixtures
                             Bounds mb = finalMesh.bounds;
-                            Vector3 ls = go.transform.localScale;
-                            float sx = Mathf.Abs(mb.size.x * ls.x);
-                            float sz = Mathf.Abs(mb.size.z * ls.z);
+                            Vector3 fixScale = go.transform.localScale;
+                            float sx = Mathf.Abs(mb.size.x * fixScale.x);
+                            float sz = Mathf.Abs(mb.size.z * fixScale.z);
                             if (sx > 0.1f && sz > 0.1f)
                             {
                                 float sq = Mathf.Clamp(Mathf.Min(sx, sz), 0.50f, 1.25f);
                                 float newScaleX = sq / Mathf.Max(0.001f, mb.size.x);
                                 float newScaleZ = sq / Mathf.Max(0.001f, mb.size.z);
                                 go.transform.localScale = new Vector3(
-                                    Mathf.Sign(ls.x == 0f ? 1f : ls.x) * newScaleX,
-                                    ls.y,
-                                    Mathf.Sign(ls.z == 0f ? 1f : ls.z) * newScaleZ);
+                                    Mathf.Sign(fixScale.x == 0f ? 1f : fixScale.x) * newScaleX,
+                                    fixScale.y,
+                                    Mathf.Sign(fixScale.z == 0f ? 1f : fixScale.z) * newScaleZ);
                                 squareDiffuserCount++;
                                 if (sq < minSqSize) minSqSize = sq;
                                 if (sq > maxSqSize) maxSqSize = sq;
@@ -1244,9 +1244,9 @@ namespace Backrooms.Editor
                             exp.Expand(0.35f);
                             if (exp.Intersects(subClusters[bIdx]))
                             {
-                                Bounds m = subClusters[a];
-                                m.Encapsulate(subClusters[bIdx]);
-                                subClusters[a] = m;
+                                Bounds mergedB = subClusters[a];
+                                mergedB.Encapsulate(subClusters[bIdx]);
+                                subClusters[a] = mergedB;
                                 subClusters.RemoveAt(bIdx);
                                 mergedAny = true;
                             }
