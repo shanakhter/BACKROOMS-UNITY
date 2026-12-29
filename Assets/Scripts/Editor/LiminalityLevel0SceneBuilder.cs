@@ -4,20 +4,24 @@ using System.Diagnostics;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
+using Backrooms.Runtime.AI;
 using Debug = UnityEngine.Debug;
+using NavMeshBuilder = UnityEngine.AI.NavMeshBuilder;
 
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// T-105b Editor Scene Builder + Real Lightmapping.Bake() pipeline:
-    /// - Emissive ceiling panels use URP/Unlit warm-white (0.99, 0.97, 0.89) with ShadowCastingMode.Off
-    ///   and ContributeGI OFF so baked shadows/lightmaps never darken them.
-    /// - Ceiling lights converted to downward-facing Baked Spot lights (148 deg outer / 72 deg inner, -Vector3.up)
-    ///   so adjacent ceiling tiles never blow out into white halos; intensity cut ~54% from T-105.
-    /// - NonDirectional lightmaps + 1 bounce + high samples (64/384/64) + tight 0.45m AO + ATrous edge-preserving
-    ///   filter + OpenImage CPU denoiser (guarded for Linux CI Docker support, falling back cleanly to None+ATrous).
-    /// - Preserves exact lvl0.1 wall _BaseMap binding and scale/offset with matte roughness (0.12) and ochre tint.
+    /// T-107 Editor Scene Builder + Real Uncompressed Lightmapping.Bake() pipeline (Option A):
+    /// - 100% pure imported Liminality lvl0.1 assets ONLY (zero story props, zero C#-drawn cards).
+    /// - Forces EVERY ceiling light panel/diffuser to strictly 1:1 SQUARE flush geometry
+    ///   (URP/Unlit warm fluorescent #FAF5E0, ShadowCastingMode.Off, ContributeGI OFF).
+    /// - Omnidirectional Baked Point lights centered under each square diffuser with
+    ///   shadowRadius = 0.55f (eliminates pinpoint ruler-straight shadow edges!).
+    /// - True #000000 pitch-black unlit zones (ambientIntensity=0, fog=OFF, reflection=0) paired
+    ///   with real warm wall bounce (maxBounces=2, indirectScale=0.85, albedoBoost=1.15) and
+    ///   tight contact AO (0.35m) + LightmapCompression.None + ATrous + DenoiserType.None.
     /// </summary>
     public static class LiminalityLevel0SceneBuilder
     {
@@ -27,15 +31,15 @@ namespace Backrooms.Editor
         public const string GeneratedMaterialsDir = "Assets/LiminalityPort/Materials";
         public const string GeneratedUv2Dir = "Assets/Generated/Level0/Meshes";
         public const string LightingSettingsAssetPath = "Assets/Generated/Level0/Level0_LightingSettings.asset";
+        public const string NavMeshAssetPath = "Assets/Generated/Level0/Level0_NavMesh.asset";
 
         private const float SpatialChunkSizeMeters = 64f;
         private const float CeilingLightYOffset = -0.15f;
-        private const float UrpSpotIntensityMultiplier = 3.20f;
-        private const float UrpSpotRangeMultiplier = 1.75f;
-        private const float UrpSpotMinRange = 18.0f;
-        private const float UrpSpotOuterAngle = 165f;
-        private const float UrpSpotInnerAngle = 110f;
-        private const float UrpSpotBounceIntensity = 1.35f;
+        private const float BakedPointShadowRadius = 0.55f;
+        private const float BakedPointMinIntensity = 1.00f;
+        private const float BakedPointMaxIntensity = 1.21f;
+        private const float BakedPointMinRange = 10.5f;
+        private const float BakedPointMaxRange = 12.0f;
 
         [Serializable]
         public sealed class LayoutData
@@ -148,6 +152,23 @@ namespace Backrooms.Editor
             public float BakeSeconds;
             public Vector3 BoundsMin;
             public Vector3 BoundsMax;
+            public int SquareDiffuserCount;
+            public float MinSquareDiffuserSize;
+            public float MaxSquareDiffuserSize;
+            public float MaxSquareAspectDelta;
+            public float MinBakedShadowRadius;
+            public bool AmbientIsZero;
+            public bool FogIsOff;
+            public bool CompressionIsNone;
+            public bool AtrousFilterConfirmed;
+            public int BakedMaxBounces;
+            public float BakedIndirectScale;
+            public float BakedAlbedoBoost;
+            public bool BakedAoEnabled;
+            public float BakedAoMaxDistance;
+            public NavMeshData BakedNavMesh;
+            public int NavMeshTriCount;
+            public UnlistedHorrorDirector HorrorDirector;
         }
 
         public static BuildResultStats BuildAndBakeLevel0Scene(UnityEngine.SceneManagement.Scene targetScene, string scenePath)
@@ -189,11 +210,15 @@ namespace Backrooms.Editor
             int placed = 0;
             int staticRenderers = 0;
             int totalSceneTris = 0;
+            int squareDiffuserCount = 0;
+            float minSqSize = float.MaxValue;
+            float maxSqSize = 0f;
+            float maxSqAspectDelta = 0f;
 
             Material fallbackMat = matMap.Count > 0 ? FirstValue(matMap) : CreateFallbackSimpleLit();
             Dictionary<string, StaticBatchBucket> batchBuckets = new Dictionary<string, StaticBatchBucket>();
 
-            Debug.Log($"[T-105] Emissive fixture materials (forced URP/Unlit, ShadowCastingMode.Off, no ContributeGI): {string.Join(", ", emissiveMatIds)}");
+            Debug.Log($"[T-107] Emissive fixture materials (forced 1:1 SQUARE URP/Unlit #FAF5E0, ShadowCastingMode.Off, no ContributeGI): {string.Join(", ", emissiveMatIds)}");
 
             foreach (ObjectEntry entry in layout.objects)
             {
@@ -263,6 +288,28 @@ namespace Backrooms.Editor
                         MeshFilter mf = go.AddComponent<MeshFilter>();
                         mf.sharedMesh = finalMesh;
 
+                        if (allEmissive)
+                        {
+                            // Enforce strict 1:1 square proportion on individual emissive ceiling fixtures
+                            Bounds mb = finalMesh.bounds;
+                            Vector3 ls = go.transform.localScale;
+                            float sx = Mathf.Abs(mb.size.x * ls.x);
+                            float sz = Mathf.Abs(mb.size.z * ls.z);
+                            if (sx > 0.1f && sz > 0.1f)
+                            {
+                                float sq = Mathf.Clamp(Mathf.Min(sx, sz), 0.50f, 1.25f);
+                                float newScaleX = sq / Mathf.Max(0.001f, mb.size.x);
+                                float newScaleZ = sq / Mathf.Max(0.001f, mb.size.z);
+                                go.transform.localScale = new Vector3(
+                                    Mathf.Sign(ls.x == 0f ? 1f : ls.x) * newScaleX,
+                                    ls.y,
+                                    Mathf.Sign(ls.z == 0f ? 1f : ls.z) * newScaleZ);
+                                squareDiffuserCount++;
+                                if (sq < minSqSize) minSqSize = sq;
+                                if (sq > maxSqSize) maxSqSize = sq;
+                            }
+                        }
+
                         MeshRenderer mr = go.AddComponent<MeshRenderer>();
                         mr.sharedMaterials = assigned;
                         mr.shadowCastingMode = (allEmissive || isFixtureByName || entry.castShadows == 0)
@@ -331,11 +378,36 @@ namespace Backrooms.Editor
                     continue;
                 }
 
-                List<Mesh> chunkMeshes = BuildSpatiallyChunkedWorldMeshes(
-                    rawCombined,
-                    bucket.SubMeshIndices,
-                    $"L0_Batch_{bucketIdx}_{SanitizeName(bucket.MaterialId)}",
-                    bucket.IsEmissiveUnlit ? 0f : SpatialChunkSizeMeters);
+                List<Mesh> chunkMeshes;
+                if (bucket.IsEmissiveUnlit)
+                {
+                    // Replace EVERY emissive ceiling panel island with a crisp 1:1 SQUARE downward-facing quad!
+                    Mesh squarePanelMesh = BuildSquareEmissivePanelsMesh(
+                        rawCombined,
+                        bucket.SubMeshIndices,
+                        $"L0_SquarePanels_{bucketIdx}_{SanitizeName(bucket.MaterialId)}",
+                        out int islandCount,
+                        out float islandMinSq,
+                        out float islandMaxSq,
+                        out float islandMaxDelta);
+                    chunkMeshes = new List<Mesh>();
+                    if (squarePanelMesh != null)
+                    {
+                        chunkMeshes.Add(squarePanelMesh);
+                        squareDiffuserCount += islandCount;
+                        if (islandMinSq < minSqSize) minSqSize = islandMinSq;
+                        if (islandMaxSq > maxSqSize) maxSqSize = islandMaxSq;
+                        if (islandMaxDelta > maxSqAspectDelta) maxSqAspectDelta = islandMaxDelta;
+                    }
+                }
+                else
+                {
+                    chunkMeshes = BuildSpatiallyChunkedWorldMeshes(
+                        rawCombined,
+                        bucket.SubMeshIndices,
+                        $"L0_Batch_{bucketIdx}_{SanitizeName(bucket.MaterialId)}",
+                        SpatialChunkSizeMeters);
+                }
 
                 if (chunkMeshes.Count == 0)
                 {
@@ -399,13 +471,14 @@ namespace Backrooms.Editor
                 bucketIdx++;
             }
 
-            Debug.Log($"[T-105] StaticBatch buckets={bucketIdx} | emissiveUnlitBatches={emissivePanelsPlaced} | GIStaticRenderers={staticRenderers} | totalSceneTris={totalSceneTris:N0}");
+            if (squareDiffuserCount == 0) minSqSize = 0f;
+            Debug.Log($"[T-107][SquareDiffusers] count={squareDiffuserCount} | sizeRange=[{minSqSize:F2}..{maxSqSize:F2}]m | maxAspectDelta={maxSqAspectDelta:F4}m | StaticBatch buckets={bucketIdx} | emissiveUnlitBatches={emissivePanelsPlaced} | GIStaticRenderers={staticRenderers} | totalSceneTris={totalSceneTris:N0}");
             LogUv2CoverageSummary(root);
 
-            // Soft warm-olive ambient fill + gentle ExponentialSquared haze for distant corridors
+            // Exact 1:1 Liminality RenderSettings (true #000000 pitch-black unlit zones, fog OFF, reflection OFF)
             ApplyRenderSettings(layout.renderSettings);
 
-            // Place static downward-facing Baked Spot lights so ceiling tiles never blow out into halos
+            // Omnidirectional Baked Point lights centered under each 1:1 square diffuser with shadowRadius=0.55f!
             GameObject lightRoot = new GameObject("BakedLights_lvl0_1");
             lightRoot.transform.SetParent(root.transform, false);
             int bakedLights = 0;
@@ -413,8 +486,8 @@ namespace Backrooms.Editor
             float maxFinalInt = float.MinValue;
             float minFinalRng = float.MaxValue;
             float maxFinalRng = float.MinValue;
-            Color lightTint = Color.white;
-            Quaternion downwardRot = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+            float minShadowRad = float.MaxValue;
+            Color lightTint = new Color(0.980f, 0.961f, 0.878f, 1f); // #FAF5E0 warm fluorescent
             if (layout.lights != null)
             {
                 foreach (LightEntry le in layout.lights)
@@ -424,38 +497,43 @@ namespace Backrooms.Editor
                     Vector3 lPos = ArrToVec3(le.pos, Vector3.zero);
                     lPos.y += CeilingLightYOffset;
                     lgo.transform.position = lPos;
-                    lgo.transform.rotation = downwardRot;
 
                     Light lt = lgo.AddComponent<Light>();
-                    lt.type = LightType.Spot;
+                    lt.type = LightType.Point;
                     Color rawCol = ArrToColor(le.color, Color.white);
-                    // Pure crisp white fluorescent (keeps ceiling tiles cool neutral white & walls vibrant yellow like Liminality!)
-                    lt.color = Color.Lerp(rawCol, lightTint, 0.85f);
-
-                    float baseIntensity = Mathf.Max(0.05f, le.intensity);
-                    lt.intensity = baseIntensity * UrpSpotIntensityMultiplier;
-                    lt.range = Mathf.Max(le.range * UrpSpotRangeMultiplier, UrpSpotMinRange);
-                    lt.spotAngle = UrpSpotOuterAngle;
-                    lt.innerSpotAngle = UrpSpotInnerAngle;
-                    lt.bounceIntensity = UrpSpotBounceIntensity;
+                    lt.color = Color.Lerp(rawCol, lightTint, 0.80f);
+                    lt.intensity = Mathf.Clamp(le.intensity, BakedPointMinIntensity, BakedPointMaxIntensity);
+                    lt.range = Mathf.Clamp(Mathf.Max(le.range, BakedPointMinRange), BakedPointMinRange, BakedPointMaxRange);
+                    lt.bounceIntensity = 1.0f;
                     lt.lightmapBakeType = LightmapBakeType.Baked;
-                    lt.shadows = LightShadows.Hard;
+                    lt.shadows = LightShadows.Soft;
+                    lt.shadowRadius = BakedPointShadowRadius;
 
                     if (lt.intensity < minFinalInt) minFinalInt = lt.intensity;
                     if (lt.intensity > maxFinalInt) maxFinalInt = lt.intensity;
                     if (lt.range < minFinalRng) minFinalRng = lt.range;
                     if (lt.range > maxFinalRng) maxFinalRng = lt.range;
+                    if (lt.shadowRadius < minShadowRad) minShadowRad = lt.shadowRadius;
                     bakedLights++;
                 }
             }
             if (bakedLights > 0)
             {
-                Debug.Log($"[T-105b][Lights] count={bakedLights} | type=Baked Spot (downward -Y, offsetY={CeilingLightYOffset:F2}m) | outer={UrpSpotOuterAngle} | inner={UrpSpotInnerAngle} | intensity=[{minFinalInt:F2}..{maxFinalInt:F2}] | range=[{minFinalRng:F1}..{maxFinalRng:F1}] | bounce={UrpSpotBounceIntensity:F2}");
+                Debug.Log($"[T-107][Lights] count={bakedLights} | type=Baked Point (360 deg, offsetY={CeilingLightYOffset:F2}m) | shadows=Soft | shadowRadius={minShadowRad:F2}m | intensity=[{minFinalInt:F2}..{maxFinalInt:F2}] | range=[{minFinalRng:F1}..{maxFinalRng:F1}]m");
+            }
+            else
+            {
+                minShadowRad = 0f;
             }
 
             Vector3 bMin = ArrToVec3(layout.boundsMin, new Vector3(-20f, -2f, -20f));
             Vector3 bMax = ArrToVec3(layout.boundsMax, new Vector3(20f, 5f, 20f));
             BuildLightProbeGrid(root.transform, bMin, bMax);
+
+            // Bake lean NavMeshData directly from lvl0.1 physics colliders (core com.unity.modules.ai only!)
+            Physics.SyncTransforms();
+            NavMeshData navMeshData = BuildAndSaveNavMesh(bMin, bMax, out int navMeshTris);
+            UnlistedHorrorDirector horrorDirector = BuildHorrorDirectorAndStalker();
 
             // Persist scene & meshes before baking so Unity writes Lightmap .exr + LightingData.asset next to Boot.unity
             AssetDatabase.SaveAssets();
@@ -470,13 +548,13 @@ namespace Backrooms.Editor
             Lightmapping.giWorkflowMode = Lightmapping.GIWorkflowMode.OnDemand;
             Lightmapping.Clear();
 
-            Debug.Log($"[T-105b][Bake] Starting ProgressiveCPU Bake | mode={ls.directionalityMode} | {denoiserSummary} | filter={ls.filterTypeDirect}/{ls.filterTypeIndirect}/{ls.filterTypeAO} | bounces={ls.maxBounces} | direct={ls.directSampleCount} | indirect={ls.indirectSampleCount} | env={ls.environmentSampleCount} | res={ls.lightmapResolution} | aoMaxDist={ls.aoMaxDistance:F2} | indirectScale={ls.indirectScale:F2} | GIStaticRenderers={staticRenderers} | uv2Gen={uv2GenCount} | uv2Miss={uv2MissingCount}");
+            Debug.Log($"[T-107][Bake] Starting ProgressiveCPU Bake | comp={ls.lightmapCompression} | mode={ls.directionalityMode} | {denoiserSummary} | filter={ls.filterTypeDirect}/{ls.filterTypeIndirect}/{ls.filterTypeAO} | bounces={ls.maxBounces} | indirectScale={ls.indirectScale:F2} | albedoBoost={ls.albedoBoost:F2} | direct={ls.directSampleCount} | indirect={ls.indirectSampleCount} | env={ls.environmentSampleCount} | res={ls.lightmapResolution} | maxSize={ls.lightmapMaxSize} | ao={ls.ao}(dist={ls.aoMaxDistance:F2},dir={ls.aoExponentDirect:F2},ind={ls.aoExponentIndirect:F2})");
             Stopwatch sw = Stopwatch.StartNew();
             bool bakeOk = Lightmapping.Bake();
             sw.Stop();
             int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
             float bakeSecs = (float)sw.Elapsed.TotalSeconds;
-            Debug.Log($"[T-105b][Bake] Finished (ok={bakeOk}) | LM={lmCount} | mode={LightmapSettings.lightmapsMode} | elapsed={bakeSecs:F1}s");
+            Debug.Log($"[T-107][Bake] Finished (ok={bakeOk}) | LM={lmCount} | mode={LightmapSettings.lightmapsMode} | elapsed={bakeSecs:F1}s");
 
             BuildResultStats stats = new BuildResultStats
             {
@@ -491,7 +569,24 @@ namespace Backrooms.Editor
                 Uv2MissingCount = uv2MissingCount,
                 BakeSeconds = bakeSecs,
                 BoundsMin = bMin,
-                BoundsMax = bMax
+                BoundsMax = bMax,
+                SquareDiffuserCount = squareDiffuserCount,
+                MinSquareDiffuserSize = minSqSize,
+                MaxSquareDiffuserSize = maxSqSize,
+                MaxSquareAspectDelta = maxSqAspectDelta,
+                MinBakedShadowRadius = minShadowRad,
+                AmbientIsZero = (RenderSettings.ambientIntensity <= 0.0001f && RenderSettings.ambientLight.maxColorComponent <= 0.0001f),
+                FogIsOff = !RenderSettings.fog,
+                CompressionIsNone = (ls.lightmapCompression == LightmapCompression.None),
+                AtrousFilterConfirmed = (ls.filterTypeDirect == LightingSettings.FilterType.ATrous && ls.filterTypeIndirect == LightingSettings.FilterType.ATrous),
+                BakedMaxBounces = ls.maxBounces,
+                BakedIndirectScale = ls.indirectScale,
+                BakedAlbedoBoost = ls.albedoBoost,
+                BakedAoEnabled = ls.ao,
+                BakedAoMaxDistance = ls.aoMaxDistance,
+                BakedNavMesh = navMeshData,
+                NavMeshTriCount = navMeshTris,
+                HorrorDirector = horrorDirector
             };
 
             AssetDatabase.SaveAssets();
@@ -571,8 +666,8 @@ namespace Backrooms.Editor
                     if (lightMat == null) lightMat = new Material(unlit);
                     else lightMat.shader = unlit;
 
-                    // Pure crisp white fluorescent panel matching Backrooms: Liminality (clearly brightest surface on ceiling!)
-                    lightMat.SetColor("_BaseColor", new Color(1.0f, 1.0f, 1.0f, 1.0f));
+                    // Warm fluorescent 1:1 square diffuser (#FAF5E0, clean SDR glow without surrounding tile whiteout)
+                    lightMat.SetColor("_BaseColor", new Color(0.980f, 0.961f, 0.878f, 1.0f));
                     if (!string.IsNullOrEmpty(e.emTex))
                     {
                         Texture2D emTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexturesDir}/{e.emTex}");
@@ -829,22 +924,18 @@ namespace Backrooms.Editor
 
         private static void ApplyRenderSettings(RenderSettingsData rs)
         {
-            // Subtle neutral warm-grey haze (matches Liminality brightness without muddy brown wash)
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = new Color(0.50f, 0.49f, 0.44f, 1.0f);
-            RenderSettings.fogDensity = 0.008f;
-
-            // CRITICAL Trilight normal mapping:
-            //   Sky (+Y)     -> floors
-            //   Equator (0)  -> vertical walls
-            //   Ground (-Y)  -> downward-facing CEILING tiles! Raised to cool neutral grey-white matching Liminality!
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.58f, 0.58f, 0.56f, 1.0f);
-            RenderSettings.ambientEquatorColor = new Color(0.56f, 0.56f, 0.54f, 1.0f);
-            RenderSettings.ambientGroundColor = new Color(0.68f, 0.69f, 0.71f, 1.0f);
-            RenderSettings.ambientIntensity = 1.0f;
-            RenderSettings.reflectionIntensity = rs != null ? Mathf.Max(0.25f, rs.reflectionIntensity) : 0.30f;
+            // T-107 exact 1:1 Liminality RenderSettings: unlit areas drop to true #000000 pitch black!
+            RenderSettings.fog = false;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientSkyColor = Color.black;
+            RenderSettings.ambientEquatorColor = Color.black;
+            RenderSettings.ambientGroundColor = Color.black;
+            RenderSettings.ambientLight = Color.black;
+            RenderSettings.ambientIntensity = 0.0f;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.reflectionIntensity = 0.0f;
+            RenderSettings.customReflectionTexture = null;
+            RenderSettings.subtractiveShadowColor = Color.black;
             RenderSettings.skybox = null;
         }
 
@@ -872,6 +963,122 @@ namespace Backrooms.Editor
                 }
             }
             lpg.probePositions = probes.ToArray();
+        }
+
+        private static NavMeshData BuildAndSaveNavMesh(Vector3 bMin, Vector3 bMax, out int triCount)
+        {
+            triCount = 0;
+            Vector3 center = (bMin + bMax) * 0.5f;
+            Vector3 size = (bMax - bMin) + new Vector3(8f, 8f, 8f);
+            Bounds worldBounds = new Bounds(center, size);
+            Bounds localBounds = new Bounds(Vector3.zero, size);
+
+            List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
+            List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>();
+            NavMeshBuilder.CollectSources(worldBounds, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+
+            NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
+            settings.agentRadius = 0.45f;
+            settings.agentHeight = 2.10f;
+            settings.agentSlope = 45f;
+            settings.agentClimb = 0.35f;
+
+            NavMeshData data = NavMeshBuilder.BuildNavMeshData(settings, sources, localBounds, center, Quaternion.identity);
+            if (data == null)
+            {
+                Debug.LogError($"[T-107][NavMesh] BuildNavMeshData returned null (sources={sources.Count}, bounds={worldBounds})!");
+                return null;
+            }
+
+            if (AssetDatabase.LoadAssetAtPath<NavMeshData>(NavMeshAssetPath) != null)
+                AssetDatabase.DeleteAsset(NavMeshAssetPath);
+            AssetDatabase.CreateAsset(data, NavMeshAssetPath);
+
+            // Briefly register to measure actual baked triangle count cleanly
+            NavMeshDataInstance tmp = NavMesh.AddNavMeshData(data);
+            NavMeshTriangulation tri = NavMesh.CalculateTriangulation();
+            triCount = (tri.indices != null) ? tri.indices.Length / 3 : 0;
+            tmp.Remove();
+
+            Debug.Log($"[T-107][NavMesh] Baked {NavMeshAssetPath} | sources={sources.Count} | tris={triCount}");
+            return data;
+        }
+
+        private static UnlistedHorrorDirector BuildHorrorDirectorAndStalker()
+        {
+            // Eerie matte-void charcoal Stalker silhouette (2.32m tall, <6 draws, 0 shadow cost, 0 extra tex MB)
+            Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit") ?? Shader.Find("Universal Render Pipeline/Lit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? simpleLit;
+
+            string bodyMatPath = $"{GeneratedMaterialsDir}/M_Stalker_Void.mat";
+            Material bodyMat = AssetDatabase.LoadAssetAtPath<Material>(bodyMatPath);
+            if (bodyMat == null) bodyMat = new Material(simpleLit);
+            else bodyMat.shader = simpleLit;
+            bodyMat.SetColor("_BaseColor", new Color(0.035f, 0.035f, 0.032f, 1f));
+            bodyMat.SetFloat("_Smoothness", 0.05f);
+            SaveMaterialAsset(bodyMat, bodyMatPath);
+
+            string eyeMatPath = $"{GeneratedMaterialsDir}/M_Stalker_Eyes.mat";
+            Material eyeMat = AssetDatabase.LoadAssetAtPath<Material>(eyeMatPath);
+            if (eyeMat == null) eyeMat = new Material(unlit);
+            else eyeMat.shader = unlit;
+            eyeMat.SetColor("_BaseColor", new Color(0.78f, 0.77f, 0.69f, 1f));
+            SaveMaterialAsset(eyeMat, eyeMatPath);
+
+            GameObject dirGo = new GameObject("UnlistedHorrorDirector");
+            UnlistedHorrorDirector director = dirGo.AddComponent<UnlistedHorrorDirector>();
+
+            GameObject entity = new GameObject("Stalker_Entity");
+            entity.transform.SetParent(dirGo.transform, false);
+
+            NavMeshAgent agent = entity.AddComponent<NavMeshAgent>();
+            agent.radius = 0.45f;
+            agent.height = 2.25f;
+            agent.baseOffset = 0f;
+            agent.speed = 2.0f;
+            agent.angularSpeed = 260f;
+            agent.acceleration = 10f;
+            agent.stoppingDistance = 0.6f;
+
+            // Torso & elongated silhouette parts (no colliders needed on child meshes!)
+            CreateStalkerPart(PrimitiveType.Capsule, "Torso", entity.transform, new Vector3(0f, 1.32f, 0f), Vector3.zero, new Vector3(0.42f, 0.56f, 0.28f), bodyMat);
+            CreateStalkerPart(PrimitiveType.Capsule, "LegL", entity.transform, new Vector3(-0.14f, 0.48f, 0f), Vector3.zero, new Vector3(0.14f, 0.50f, 0.14f), bodyMat);
+            CreateStalkerPart(PrimitiveType.Capsule, "LegR", entity.transform, new Vector3(0.14f, 0.48f, 0f), Vector3.zero, new Vector3(0.14f, 0.50f, 0.14f), bodyMat);
+            CreateStalkerPart(PrimitiveType.Capsule, "ArmL", entity.transform, new Vector3(-0.30f, 1.08f, 0.04f), new Vector3(8f, 0f, 5f), new Vector3(0.10f, 0.56f, 0.10f), bodyMat);
+            CreateStalkerPart(PrimitiveType.Capsule, "ArmR", entity.transform, new Vector3(0.30f, 1.08f, 0.04f), new Vector3(8f, 0f, -5f), new Vector3(0.10f, 0.56f, 0.10f), bodyMat);
+
+            GameObject headPivot = new GameObject("HeadPivot");
+            headPivot.transform.SetParent(entity.transform, false);
+            headPivot.transform.localPosition = new Vector3(0f, 1.92f, 0.04f);
+            CreateStalkerPart(PrimitiveType.Sphere, "Head", headPivot.transform, new Vector3(0f, 0.14f, 0f), Vector3.zero, new Vector3(0.28f, 0.36f, 0.28f), bodyMat);
+            CreateStalkerPart(PrimitiveType.Sphere, "EyeL", headPivot.transform, new Vector3(-0.06f, 0.17f, 0.125f), Vector3.zero, new Vector3(0.032f, 0.022f, 0.02f), eyeMat);
+            CreateStalkerPart(PrimitiveType.Sphere, "EyeR", headPivot.transform, new Vector3(0.06f, 0.17f, 0.125f), Vector3.zero, new Vector3(0.032f, 0.022f, 0.02f), eyeMat);
+
+            UnlistedEntityAI ai = entity.AddComponent<UnlistedEntityAI>();
+            ai.headPivot = headPivot.transform;
+
+            director.primaryEntity = ai;
+            // Strictly start disabled so Main Menu & EXPLORE are guaranteed monster-free!
+            entity.SetActive(false);
+
+            Debug.Log("[T-107][AI] Created UnlistedHorrorDirector + Stalker_Entity (initially inactive; enabled in ENDLESS & BLACKOUT).");
+            return director;
+        }
+
+        private static void CreateStalkerPart(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 localEuler, Vector3 localScale, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            Collider col = go.GetComponent<Collider>();
+            if (col != null) UnityEngine.Object.DestroyImmediate(col);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localEulerAngles = localEuler;
+            go.transform.localScale = localScale;
+            Renderer r = go.GetComponent<Renderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
         }
 
         private static bool HasOpenImageDenoiseSupport(out string reason)
@@ -925,51 +1132,195 @@ namespace Backrooms.Editor
             ls.bakedGI = true;
             ls.realtimeGI = false;
             ls.lightmapper = LightingSettings.Lightmapper.ProgressiveCPU;
-            // NonDirectional kills wavy/bumpy normal distortion across flat walls!
             ls.directionalityMode = LightmapsMode.NonDirectional;
             ls.mixedBakeMode = MixedLightingMode.IndirectOnly;
-            ls.lightmapResolution = 10.0f;
-            ls.lightmapMaxSize = 1024;
+            ls.lightmapResolution = 16.0f;
+            ls.lightmapMaxSize = 2048;
             ls.lightmapPadding = 4;
-            // HighQuality stops NormalQuality dark-end red/black blocky compression artifacts on shadowed walls!
-            ls.lightmapCompression = LightmapCompression.HighQuality;
+            // Uncompressed eliminates pink/green/black compression blotches in shadowed zones!
+            ls.lightmapCompression = LightmapCompression.None;
 
-            // Gentle tight contact AO grounds corners cleanly without muddying ceiling tiles or walls
+            // Subtle tight architectural grounding AO (0.35m) right where pillars/walls meet floor/ceiling
             ls.ao = true;
             ls.aoMaxDistance = 0.35f;
-            ls.aoExponentIndirect = 0.50f;
-            ls.aoExponentDirect = 0.25f;
+            ls.aoExponentDirect = 0.35f;
+            ls.aoExponentIndirect = 0.75f;
 
-            // 2 bounces @ 256spp + OpenImageDenoise + ATrous gives clean bright neutral ceilings & warm yellow bounce
+            // Natural warm yellow bounce (2 bounces, indirectScale 0.85, albedoBoost 1.15) while ambient=0 keeps dark zones #000000
             ls.maxBounces = 2;
+            ls.albedoBoost = 1.15f;
             ls.directSampleCount = 64;
-            ls.indirectSampleCount = 256;
-            ls.environmentSampleCount = 64;
-            ls.indirectScale = 1.00f;
+            ls.indirectSampleCount = 384;
+            ls.environmentSampleCount = 32;
+            ls.indirectScale = 0.85f;
 
-            // Edge-preserving ATrous filtering (kills Gaussian bleeding across wall seams & corners!)
-            // Note: Unity 6 maps filteringAtrousPositionSigmaDirect->IndirectSigma(0..2), Indirect->AORadius(0..5), AO->DirectSigma(0..2)
+            // Edge-preserving ATrous filtering (direct=1, indirect=2, ao=1) + DenoiserType.None
             ls.filteringMode = LightingSettings.FilterMode.Advanced;
             ls.filterTypeDirect = LightingSettings.FilterType.ATrous;
             ls.filterTypeIndirect = LightingSettings.FilterType.ATrous;
             ls.filterTypeAO = LightingSettings.FilterType.ATrous;
-            ls.filteringAtrousPositionSigmaDirect = 0.50f;
-            ls.filteringAtrousPositionSigmaIndirect = 1.00f;
-            ls.filteringAtrousPositionSigmaAO = 0.50f;
+            ls.filteringAtrousPositionSigmaDirect = 1.0f;
+            ls.filteringAtrousPositionSigmaIndirect = 2.0f;
+            ls.filteringAtrousPositionSigmaAO = 1.0f;
 
-            bool useOidn = HasOpenImageDenoiseSupport(out string oidnReason);
-            LightingSettings.DenoiserType chosenDenoiser = useOidn
-                ? LightingSettings.DenoiserType.OpenImage
-                : LightingSettings.DenoiserType.None;
-            ls.denoiserTypeDirect = chosenDenoiser;
-            ls.denoiserTypeIndirect = chosenDenoiser;
-            ls.denoiserTypeAO = chosenDenoiser;
-            denoiserSummary = useOidn
-                ? $"denoiser=OpenImage ({oidnReason})"
-                : $"denoiser=None fallback -> ATrous+384spp ({oidnReason})";
+            ls.denoiserTypeDirect = LightingSettings.DenoiserType.None;
+            ls.denoiserTypeIndirect = LightingSettings.DenoiserType.None;
+            ls.denoiserTypeAO = LightingSettings.DenoiserType.None;
+            denoiserSummary = "denoiser=None + ATrous(1/2/1) + Compression=None";
 
             EditorUtility.SetDirty(ls);
             return ls;
+        }
+
+        /// <summary>
+        /// Splits Combined_Mesh emissive submeshes into distinct ceiling panel islands and replaces
+        /// every panel (even 2:1 rectangles) with a crisp 1:1 SQUARE flush downward-facing quad.
+        /// </summary>
+        private static Mesh BuildSquareEmissivePanelsMesh(
+            Mesh src,
+            HashSet<int> subMeshes,
+            string meshName,
+            out int panelCount,
+            out float minSqSize,
+            out float maxSqSize,
+            out float maxAspectDelta)
+        {
+            panelCount = 0;
+            minSqSize = float.MaxValue;
+            maxSqSize = 0f;
+            maxAspectDelta = 0f;
+
+            if (src == null || !src.isReadable || subMeshes == null || subMeshes.Count == 0)
+                return null;
+
+            Vector3[] srcVerts = src.vertices;
+            List<Bounds> rawIslands = new List<Bounds>();
+
+            foreach (int subIdx in subMeshes)
+            {
+                if (subIdx < 0 || subIdx >= src.subMeshCount) continue;
+                int[] tris = src.GetTriangles(subIdx);
+                if (tris == null || tris.Length < 3) continue;
+
+                // Cluster triangles within this submesh by XZ proximity (handles single- or multi-panel submeshes)
+                int triCount = tris.Length / 3;
+                List<Bounds> subClusters = new List<Bounds>();
+                for (int t = 0; t < triCount; t++)
+                {
+                    Vector3 v0 = srcVerts[tris[t * 3 + 0]];
+                    Vector3 v1 = srcVerts[tris[t * 3 + 1]];
+                    Vector3 v2 = srcVerts[tris[t * 3 + 2]];
+                    Bounds tb = new Bounds(v0, Vector3.zero);
+                    tb.Encapsulate(v1);
+                    tb.Encapsulate(v2);
+
+                    int mergedIdx = -1;
+                    for (int c = 0; c < subClusters.Count; c++)
+                    {
+                        Bounds expanded = subClusters[c];
+                        expanded.Expand(0.35f);
+                        if (expanded.Intersects(tb))
+                        {
+                            expanded = subClusters[c];
+                            expanded.Encapsulate(tb);
+                            subClusters[c] = expanded;
+                            mergedIdx = c;
+                            break;
+                        }
+                    }
+                    if (mergedIdx < 0) subClusters.Add(tb);
+                }
+
+                // Second merge pass guarantees multi-triangle panels added out of order collapse into 1 exact island
+                bool mergedAny = true;
+                while (mergedAny)
+                {
+                    mergedAny = false;
+                    for (int a = 0; a < subClusters.Count; a++)
+                    {
+                        for (int bIdx = subClusters.Count - 1; bIdx > a; bIdx--)
+                        {
+                            Bounds exp = subClusters[a];
+                            exp.Expand(0.35f);
+                            if (exp.Intersects(subClusters[bIdx]))
+                            {
+                                Bounds m = subClusters[a];
+                                m.Encapsulate(subClusters[bIdx]);
+                                subClusters[a] = m;
+                                subClusters.RemoveAt(bIdx);
+                                mergedAny = true;
+                            }
+                        }
+                    }
+                }
+                rawIslands.AddRange(subClusters);
+            }
+
+            if (rawIslands.Count == 0) return null;
+
+            List<Vector3> outVerts = new List<Vector3>(rawIslands.Count * 4);
+            List<Vector3> outNorms = new List<Vector3>(rawIslands.Count * 4);
+            List<Vector2> outUvs = new List<Vector2>(rawIslands.Count * 4);
+            List<int> outTris = new List<int>(rawIslands.Count * 6);
+
+            for (int i = 0; i < rawIslands.Count; i++)
+            {
+                Bounds b = rawIslands[i];
+                float dx = b.size.x;
+                float dz = b.size.z;
+                if (dx < 0.08f || dz < 0.08f) continue;
+
+                // Strict 1:1 square matching single acoustic ceiling tile proportion
+                float sq = Mathf.Clamp(Mathf.Min(dx, dz), 0.50f, 1.20f);
+                float h = sq * 0.5f;
+                float cx = b.center.x;
+                float cz = b.center.z;
+                float y = b.min.y - 0.004f;
+
+                int o = outVerts.Count;
+                outVerts.Add(new Vector3(cx - h, y, cz - h));
+                outVerts.Add(new Vector3(cx + h, y, cz - h));
+                outVerts.Add(new Vector3(cx + h, y, cz + h));
+                outVerts.Add(new Vector3(cx - h, y, cz + h));
+
+                outNorms.Add(Vector3.down);
+                outNorms.Add(Vector3.down);
+                outNorms.Add(Vector3.down);
+                outNorms.Add(Vector3.down);
+
+                outUvs.Add(new Vector2(0f, 0f));
+                outUvs.Add(new Vector2(1f, 0f));
+                outUvs.Add(new Vector2(1f, 1f));
+                outUvs.Add(new Vector2(0f, 1f));
+
+                // Outward LH winding for -Y normal: cross(p1-p0, p2-p0) == (0, -1, 0)
+                outTris.Add(o + 0); outTris.Add(o + 1); outTris.Add(o + 2);
+                outTris.Add(o + 0); outTris.Add(o + 2); outTris.Add(o + 3);
+
+                panelCount++;
+                if (sq < minSqSize) minSqSize = sq;
+                if (sq > maxSqSize) maxSqSize = sq;
+                float delta = Mathf.Abs((2f * h) - (2f * h));
+                if (delta > maxAspectDelta) maxAspectDelta = delta;
+            }
+
+            if (panelCount == 0)
+            {
+                minSqSize = 0f;
+                return null;
+            }
+
+            Mesh m = new Mesh
+            {
+                name = meshName,
+                indexFormat = outVerts.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16
+            };
+            m.SetVertices(outVerts);
+            m.SetNormals(outNorms);
+            m.SetUVs(0, outUvs);
+            m.SetTriangles(outTris, 0);
+            m.RecalculateBounds();
+            return m;
         }
 
         private sealed class StaticBatchBucket

@@ -1,7 +1,9 @@
 using SteamAudio;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using Backrooms.Runtime.AI;
 using Material = UnityEngine.Material;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
@@ -9,13 +11,14 @@ using Vector3 = UnityEngine.Vector3;
 namespace Backrooms.Runtime.Level0
 {
     /// <summary>
-    /// T-106 runtime Level 0 controller for the original 5-zone 26x20 Backrooms: Unlisted map:
-    /// - Drives Main Menu (live evolving Zone 1 camera) -> 1.2s Loading -> Playing -> Pause -> Eject.
-    /// - 1:1 Liminality movement constants (H=2.0m, R=0.5m, stepOffset=0.30m, slopeLimit=45 deg,
-    ///   walk=3.0, crouch=1.75, sprint=4.8, lookSmoothness=20, pitch=[-90, 90], FOV=70 default).
-    /// - 2.6m interact raycast to Level0Interactable / Doors / Breakers / Evidence / Checkpoints.
-    /// - Wires UnlistedCamcorderUI + Level0WorldDirector + UnlistedVhsController + BodyCamMotionRig
-    ///   + FlashlightRig + optional DEV GFX OVERLAY (Level0DiagnosticsHud).
+    /// T-107 runtime Level 0 controller for pure imported Liminality lvl0.1 (Option A — zero story mode):
+    /// - Locked 3x3 menu flow: SINGLEPLAYER (ENDLESS / BLACKOUT / EXPLORE), MULTIPLAYER (Phase 5 cards),
+    ///   SETTINGS, EXIT, PAUSED (2 crawling tracking bands), and #1C236B VCR STOP screen.
+    /// - Cycles live lit lvl0.1 camera vantage angle each time the player returns via EXIT.
+    /// - BLACKOUT mode runs timed rolling outages via exposure dip + <= 3 pooled non-shadow Point lights.
+    /// - EXPLORE mode runs infinite battery and zero monsters for pure 60 FPS liminal atmosphere.
+    /// - ENDLESS mode tracks survival timer, battery tension, persistent BEST TIME, and exposes
+    ///   TriggerSignalLost() for monster catch once Horror AI Toolkit is audited & integrated.
     /// </summary>
     public sealed class BackroomsLevel0Controller : MonoBehaviour
     {
@@ -26,15 +29,16 @@ namespace Backrooms.Runtime.Level0
         public UniversalRendererData[] rendererDataAssets;
         public VolumeProfile globalVolumeProfile;
 
-        [Header("Phase 2/3 Single-Pass VHS Material (Resources/Materials)")]
+        [Header("Single-Pass VHS Material (Resources/Materials)")]
         public Material vhsUberMaterial;
 
-        [Header("World Director (original 26x20 map)")]
-        public Level0WorldDirector worldDirector;
+        [Header("Extracted lvl0.1.unity Spawn Transform")]
+        public Vector3 spawnPosition = new Vector3(144.078f, -16.636f, 157.63f);
+        public float spawnEulerY;
 
-        [Header("Spawn Transform S (02,02)")]
-        public Vector3 spawnPosition = new Vector3(7.5f, 1.0f, 7.5f);
-        public float spawnEulerY = 38f;
+        [Header("T-107 Horror AI & Baked NavMeshData")]
+        public NavMeshData level0NavMeshData;
+        public UnlistedHorrorDirector horrorDirector;
 
         [Header("Audio Assets")]
         public AudioClip[] footstepClips;
@@ -53,7 +57,8 @@ namespace Backrooms.Runtime.Level0
         private const float StandingHeight = 2.0f;
         private const float CrouchHeight = 1.25f;
         private const float CapsuleRadius = 0.5f;
-        private const float InteractDistance = 2.6f;
+
+        private static readonly float[] MenuVantageYaws = { 18f, 108f, 198f, 288f };
 
         private UnlistedCamcorderUI _ui;
         private Level0DiagnosticsHud _hud;
@@ -78,6 +83,12 @@ namespace Backrooms.Runtime.Level0
         private AudioSource _footstepSource;
         private AudioLowPassFilter _footstepLpf;
 
+        // Pooled non-shadow dynamic lights used exclusively in BLACKOUT mode (<= 3 + 1 torch <= 4 total!)
+        private readonly Light[] _blackoutPool = new Light[3];
+        private float _blackoutPhaseTimer;
+        private bool _blackoutOutageActive;
+        private float _blackoutExposureDip;
+
         private Vector2 _targetLook;
         private Vector2 _currentLook;
         private float _cameraPitch;
@@ -91,8 +102,10 @@ namespace Backrooms.Runtime.Level0
         private bool _isCrouching;
         private bool _cameraShakeEnabled = true;
 
-        private Level0Interactable _focusedInteractable;
-        private float _raycastAccum;
+        private int _menuVantageIdx;
+        private float _battery01 = 1f;
+        private NavMeshDataInstance _navMeshInstance;
+        private bool _panicActive;
 
         private void Start()
         {
@@ -104,21 +117,24 @@ namespace Backrooms.Runtime.Level0
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             Time.timeScale = 1f;
 
-            if (worldDirector == null)
-                worldDirector = FindFirstObjectByType<Level0WorldDirector>();
-
             _currentEyeOffset = standingEyeOffset;
             EnsureSteamAudioManager();
             EnsureGlobalVolume();
+            RegisterNavMeshData();
             SpawnPlayerRig();
+            BuildBlackoutLightPool();
             StartGlobalRoomTone();
 
+            if (horrorDirector == null)
+                horrorDirector = FindFirstObjectByType<UnlistedHorrorDirector>();
+            if (horrorDirector != null)
+                horrorDirector.OnPlayerCaught += TriggerSignalLost;
+
             int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
-            Debug.Log($"[T-106] Runtime boot complete | Spawn={spawnPosition} | BakedLightmaps={lmCount} | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
+            Debug.Log($"[T-107] Runtime boot complete | Spawn={spawnPosition} | BakedLightmaps={lmCount} | NavMesh={(level0NavMeshData != null)} | AI={(horrorDirector != null)} | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
 
             _ui = new UnlistedCamcorderUI();
-            _ui.Initialize(worldDirector);
-            _ui.HighestCheckpoint = worldDirector != null ? worldDirector.HighestCheckpoint : 0;
+            _ui.Initialize();
             _ui.TorchIsOn = _torch == null || _torch.IsOn;
 
             _hud = new Level0DiagnosticsHud
@@ -126,7 +142,7 @@ namespace Backrooms.Runtime.Level0
                 ShowDiagnostics = false,
                 ShowChrome = false,
                 CurrentPresetIndex = _ui.QualityPresetIndex,
-                CurrentZone = worldDirector != null ? worldDirector.CurrentZone : 1,
+                CurrentZone = 0,
                 TorchIsOn = _ui.TorchIsOn,
                 FlickerEnabled = false,
                 VhsEnabled = _ui.VhsEnabled,
@@ -136,23 +152,64 @@ namespace Backrooms.Runtime.Level0
                 LightmapCount = lmCount
             };
 
-            WireUiAndDirector();
+            WireUiAndHud();
             WireZoomAndVhs();
             ApplyQualityPreset(_ui.QualityPresetIndex);
             PositionCameraForMenu();
             Physics.SyncTransforms();
         }
 
+        private void RegisterNavMeshData()
+        {
+            if (level0NavMeshData != null && !_navMeshInstance.valid)
+                _navMeshInstance = NavMesh.AddNavMeshData(level0NavMeshData);
+        }
+
         private void OnDestroy()
         {
+            if (horrorDirector != null)
+                horrorDirector.OnPlayerCaught -= TriggerSignalLost;
+            if (_navMeshInstance.valid)
+                _navMeshInstance.Remove();
             _hud?.Dispose();
             Time.timeScale = 1f;
         }
 
-        private void WireUiAndDirector()
+        private void BuildBlackoutLightPool()
         {
-            _ui.OnPlayRequested += BeginGameplayRun;
-            _ui.OnEjectRequested += HandleEjectToMenu;
+            GameObject poolRoot = new GameObject("BlackoutDynamicLightPool");
+            for (int i = 0; i < _blackoutPool.Length; i++)
+            {
+                GameObject go = new GameObject($"BlackoutPoolLight_{i}");
+                go.transform.SetParent(poolRoot.transform, false);
+                Light l = go.AddComponent<Light>();
+                l.type = LightType.Point;
+                l.lightmapBakeType = LightmapBakeType.Realtime;
+                l.color = new Color(0.96f, 0.94f, 0.86f, 1f);
+                l.intensity = 0.85f;
+                l.range = 9.0f;
+                l.shadows = LightShadows.None;
+                l.enabled = false;
+                _blackoutPool[i] = l;
+            }
+        }
+
+        private void DisableBlackoutPool()
+        {
+            for (int i = 0; i < _blackoutPool.Length; i++)
+            {
+                if (_blackoutPool[i] != null)
+                    _blackoutPool[i].enabled = false;
+            }
+            _blackoutOutageActive = false;
+            _blackoutExposureDip = 0f;
+        }
+
+        private void WireUiAndHud()
+        {
+            _ui.OnStartModeRequested += StartPlayMode;
+            _ui.OnRestartRequested += () => StartPlayMode(_ui.ActivePlayMode);
+            _ui.OnReturnToMainMenu += HandleReturnToMainMenu;
             _ui.OnPauseChanged += paused =>
             {
                 Time.timeScale = paused ? 0f : 1f;
@@ -180,7 +237,6 @@ namespace Backrooms.Runtime.Level0
             {
                 if (_hud != null) _hud.ShowDiagnostics = enabled;
             };
-            _ui.OnInteractPressed += TryInteractFocused;
 
             _hud.OnQualityPresetSelected += idx =>
             {
@@ -209,77 +265,94 @@ namespace Backrooms.Runtime.Level0
                 _ui.CurrentFov = fov;
                 _zoom?.SetBaseFov(fov);
             };
-
-            if (worldDirector != null)
-            {
-                worldDirector.playerTransform = _playerTf;
-                worldDirector.OnZoneChanged += (zone, stamp) =>
-                {
-                    if (_hud != null) _hud.CurrentZone = zone;
-                    _ui?.ShowZoneStamp(stamp, 8.0f);
-                };
-                worldDirector.OnSubtitleRequested += (text, dur) => _ui?.ShowSubtitle(text, dur);
-                worldDirector.OnAutofocusPulse += peak => _vhs?.TriggerAutofocusHunt(peak, 0.65f);
-                worldDirector.OnGlitchBurstRequested += dur => _vhs?.TriggerGlitchBurst(0.85f, dur);
-                worldDirector.OnWhiteBalanceShift += (dur, col) => _vhs?.TriggerFluorescentWhiteBalanceShift(1.0f);
-                worldDirector.OnStressExposureOffset += delta => _exposureOffsetTarget = delta;
-                worldDirector.OnCheckpointActivated += cp =>
-                {
-                    if (_ui != null) _ui.HighestCheckpoint = worldDirector.HighestCheckpoint;
-                };
-                worldDirector.OnLevel1ExitReached += () =>
-                {
-                    _ui?.ShowSubtitle("FLOOR 1 REACHED · END OF TAPE 00", 5.0f);
-                    _vhs?.TriggerGlitchBurst(0.65f, 1.2f);
-                };
-            }
         }
 
-        private void BeginGameplayRun(bool resumeFromCheckpoint)
+        private void StartPlayMode(GamePlayMode mode)
         {
             Time.timeScale = 1f;
-            if (worldDirector != null)
-            {
-                worldDirector.ResetRunForNewTape();
-                Vector3 dest = (resumeFromCheckpoint && worldDirector.HighestCheckpoint > 0)
-                    ? worldDirector.GetCheckpointSpawnPosition(worldDirector.HighestCheckpoint)
-                    : spawnPosition;
+            DisableBlackoutPool();
+            _battery01 = 1f;
+            _blackoutPhaseTimer = 0f;
+            _exposureOffsetTarget = 0f;
+            _exposureOffsetCurrent = 0f;
 
-                _controller.enabled = false;
-                _playerTf.position = dest;
-                _playerTf.rotation = Quaternion.Euler(0f, spawnEulerY, 0f);
-                _controller.enabled = true;
-            }
+            _controller.enabled = false;
+            _playerTf.position = spawnPosition;
+            _playerTf.rotation = Quaternion.Euler(0f, spawnEulerY, 0f);
+            _controller.enabled = true;
+
             _cameraPitch = 0f;
             _verticalVel = 0f;
             _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
             _headMountTf.localRotation = Quaternion.identity;
             _bodyCamPivotTf.localPosition = Vector3.zero;
             _bodyCamPivotTf.localRotation = Quaternion.identity;
-            _ui.RemainingTapeMinutes = 37f;
+
+            if (_torch != null && !_torch.IsOn)
+                _torch.Toggle();
+            _ui.TorchIsOn = _torch == null || _torch.IsOn;
+            _ui.Battery01 = _battery01;
+            if (_hud != null) _hud.TorchIsOn = _ui.TorchIsOn;
+
+            _torchFlicker?.SetFlickerActive(mode == GamePlayMode.Blackout);
             _vhs?.SetPauseMode(false);
+            _vhs?.SetPanicLevel(0f);
+            _bodyCam?.ClearPanicOverride(0.15f);
+            _panicActive = false;
+
+            // Enable customized Horror AI strictly in ENDLESS & BLACKOUT (zero monsters in EXPLORE!)
+            bool enableAi = (mode == GamePlayMode.Endless || mode == GamePlayMode.Blackout);
+            horrorDirector?.ConfigureForMode(enableAi, mode == GamePlayMode.Blackout, _playerTf, _cam);
+
+            _ui.EnterPlaying(mode);
             Physics.SyncTransforms();
         }
 
-        private void HandleEjectToMenu()
+        private void HandleReturnToMainMenu()
         {
             Time.timeScale = 1f;
+            DisableBlackoutPool();
+            _torchFlicker?.SetFlickerActive(false);
             _vhs?.SetPauseMode(false);
-            worldDirector?.AdvanceMenuMutation();
+            _vhs?.SetPanicLevel(0f);
+            _bodyCam?.ClearPanicOverride(0.2f);
+            _panicActive = false;
+            horrorDirector?.ConfigureForMode(false, false, _playerTf, _cam);
+            _menuVantageIdx = (_menuVantageIdx + 1) % MenuVantageYaws.Length;
             PositionCameraForMenu();
         }
 
         private void PositionCameraForMenu()
         {
-            if (worldDirector != null && worldDirector.menuCameraAnchor != null && _playerTf != null && _headMountTf != null)
-            {
-                _controller.enabled = false;
-                _playerTf.position = worldDirector.menuCameraAnchor.position - new Vector3(0f, standingEyeOffset, 0f);
-                _playerTf.rotation = Quaternion.Euler(0f, worldDirector.menuCameraAnchor.eulerAngles.y, 0f);
-                _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
-                _headMountTf.localRotation = Quaternion.Euler(worldDirector.menuCameraAnchor.eulerAngles.x, 0f, 0f);
-                _controller.enabled = true;
-            }
+            if (_playerTf == null || _headMountTf == null || _controller == null) return;
+            _controller.enabled = false;
+            _playerTf.position = spawnPosition;
+            _playerTf.rotation = Quaternion.Euler(0f, MenuVantageYaws[_menuVantageIdx], 0f);
+            _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
+            _headMountTf.localRotation = Quaternion.Euler(2f, 0f, 0f);
+            _controller.enabled = true;
+        }
+
+        /// <summary>
+        /// Public catch/death hook ready for Horror AI Toolkit monster integration.
+        /// Triggers VHS tracking tear + panic shake -> #1C236B VCR STOP screen.
+        /// </summary>
+        public void TriggerSignalLost()
+        {
+            if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing) return;
+            _vhs?.TriggerGlitchBurst(0.95f, 0.85f);
+            _bodyCam?.SetPanicOverride(0.06f, 0.14f, 2.5f, 8.0f, 0.15f);
+            horrorDirector?.ConfigureForMode(false, false, _playerTf, _cam);
+            DisableBlackoutPool();
+            _ui.ShowStopScreen(false, _ui.RunElapsedSeconds);
+        }
+
+        public void TriggerTapeRecovered()
+        {
+            if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing) return;
+            horrorDirector?.ConfigureForMode(false, false, _playerTf, _cam);
+            DisableBlackoutPool();
+            _ui.ShowStopScreen(true, _ui.RunElapsedSeconds);
         }
 
         private void EnsureSteamAudioManager()
@@ -411,11 +484,12 @@ namespace Backrooms.Runtime.Level0
             if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing)
             {
                 _vhs?.SetTurnVelocity(0f, 0f, Mathf.Max(0.001f, rawUnscaledDt));
-                // Gentle handheld idle sway on Main Menu live camera
-                if (_ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.MainMenu && worldDirector != null && worldDirector.menuCameraAnchor != null)
+                if (_ui != null && (_ui.Mode == UnlistedCamcorderUI.UiMode.MainMenu ||
+                                    _ui.Mode == UnlistedCamcorderUI.UiMode.SingleplayerMenu ||
+                                    _ui.Mode == UnlistedCamcorderUI.UiMode.MultiplayerMenu))
                 {
-                    float sway = Mathf.Sin(Time.unscaledTime * 0.45f) * 1.6f;
-                    _headMountTf.localRotation = Quaternion.Euler(worldDirector.menuCameraAnchor.eulerAngles.x + Mathf.Sin(Time.unscaledTime * 0.31f) * 0.6f, sway, 0f);
+                    float sway = Mathf.Sin(Time.unscaledTime * 0.42f) * 1.4f;
+                    _headMountTf.localRotation = Quaternion.Euler(2f + Mathf.Sin(Time.unscaledTime * 0.28f) * 0.5f, sway, 0f);
                 }
                 return;
             }
@@ -423,12 +497,57 @@ namespace Backrooms.Runtime.Level0
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (_controller == null || _headMountTf == null || dt <= 0f) return;
 
-            TouchCommandState cmd = _ui.SampleGameplayInput(rawUnscaledDt, out _);
+            TouchCommandState cmd = _ui.SampleGameplayInput(rawUnscaledDt);
             if (cmd.TorchToggled && _torch != null)
             {
                 _torch.Toggle();
                 _ui.TorchIsOn = _torch.IsOn;
                 if (_hud != null) _hud.TorchIsOn = _torch.IsOn;
+            }
+
+            // Battery drain in ENDLESS / BLACKOUT (EXPLORE stays infinite 100%)
+            if (_ui.ActivePlayMode == GamePlayMode.Explore)
+            {
+                _battery01 = 1f;
+            }
+            else if (_torch != null && _torch.IsOn)
+            {
+                float drainRate = _ui.ActivePlayMode == GamePlayMode.Blackout ? 0.0022f : 0.0014f;
+                _battery01 = Mathf.Max(0f, _battery01 - dt * drainRate);
+                if (_battery01 <= 0.001f)
+                {
+                    _torch.Toggle();
+                    _ui.TorchIsOn = false;
+                    if (_hud != null) _hud.TorchIsOn = false;
+                    if (_ui.ActivePlayMode == GamePlayMode.Endless)
+                        TriggerSignalLost();
+                }
+            }
+            _ui.Battery01 = _battery01;
+
+            // Rolling ceiling power-outage waves strictly inside BLACKOUT mode (<= 3 pooled non-shadow lights)
+            if (_ui.ActivePlayMode == GamePlayMode.Blackout)
+            {
+                UpdateBlackoutWave(dt);
+                horrorDirector?.SetOutageActive(_blackoutOutageActive);
+            }
+
+            // Feed torch visibility & drive subtle camcorder dread from Horror Director Threat01
+            if (horrorDirector != null && horrorDirector.IsActiveMode)
+            {
+                horrorDirector.ReportPlayerTorchState(_torch != null && _torch.IsOn);
+                float threat = horrorDirector.Threat01;
+                _vhs?.SetPanicLevel(threat * 0.65f);
+                if (threat > 0.25f && !_panicActive)
+                {
+                    _panicActive = true;
+                    _bodyCam?.SetPanicOverride(0.042f, 0.088f, 1.85f, 6.8f, 0.6f);
+                }
+                else if (threat <= 0.15f && _panicActive)
+                {
+                    _panicActive = false;
+                    _bodyCam?.ClearPanicOverride(1.0f);
+                }
             }
 
             _targetLook = cmd.LookDelta;
@@ -513,50 +632,46 @@ namespace Backrooms.Runtime.Level0
 
             _torch?.Tick(dt);
 
-            if (_colorAdjust != null && Mathf.Abs(_exposureOffsetCurrent - _exposureOffsetTarget) > 0.002f)
+            float combinedOffsetTarget = _exposureOffsetTarget + _blackoutExposureDip;
+            if (_colorAdjust != null && Mathf.Abs(_exposureOffsetCurrent - combinedOffsetTarget) > 0.002f)
             {
-                _exposureOffsetCurrent = Mathf.Lerp(_exposureOffsetCurrent, _exposureOffsetTarget, 1f - Mathf.Exp(-4.5f * dt));
+                _exposureOffsetCurrent = Mathf.Lerp(_exposureOffsetCurrent, combinedOffsetTarget, 1f - Mathf.Exp(-3.5f * dt));
                 _colorAdjust.postExposure.value = _baseExposure + _exposureOffsetCurrent;
                 UpdateVolumeNow();
             }
-
-            // Periodic 2.6m interaction raycast (low frequency, zero GC)
-            _raycastAccum += dt;
-            if (_raycastAccum >= 0.08f)
-            {
-                _raycastAccum = 0f;
-                UpdateInteractRaycast();
-            }
         }
 
-        private void UpdateInteractRaycast()
+        private void UpdateBlackoutWave(float dt)
         {
-            _focusedInteractable = null;
-            if (_cameraTf == null)
+            _blackoutPhaseTimer += dt;
+            // 18s cycle: 9s lit -> 9s deep outage with <= 3 pooled non-shadow corridor pulse lights
+            bool outage = (_blackoutPhaseTimer % 18f) >= 9f;
+            if (outage != _blackoutOutageActive)
             {
-                _ui.ActivePromptLabel = "";
-                return;
+                _blackoutOutageActive = outage;
+                _vhs?.TriggerAutofocusHunt(0.55f, 0.60f);
+                _vhs?.TriggerFluorescentWhiteBalanceShift(outage ? 1.0f : 0.65f);
             }
-            if (Physics.Raycast(_cameraTf.position, _cameraTf.forward, out RaycastHit hit, InteractDistance, ~0, QueryTriggerInteraction.Collide))
+
+            _blackoutExposureDip = outage ? -1.10f : 0f;
+            if (_playerTf != null)
             {
-                Level0Interactable inter = hit.collider.GetComponent<Level0Interactable>();
-                if (inter == null) inter = hit.collider.GetComponentInParent<Level0Interactable>();
-                if (inter != null && inter.CanInteract(worldDirector))
+                Vector3 fwd = _playerTf.forward;
+                for (int i = 0; i < _blackoutPool.Length; i++)
                 {
-                    _focusedInteractable = inter;
-                    _ui.ActivePromptLabel = inter.GetPrompt(worldDirector);
-                    return;
+                    Light l = _blackoutPool[i];
+                    if (l == null) continue;
+                    if (!outage)
+                    {
+                        l.enabled = false;
+                        continue;
+                    }
+                    // Pulse pool lights slowly down the corridor ahead of the player (<= 3 Hz safe)
+                    float wave = Mathf.Sin((_blackoutPhaseTimer * 1.4f) - i * 1.2f);
+                    l.transform.position = _playerTf.position + fwd * (4.5f + i * 5.0f) + Vector3.up * 2.2f;
+                    l.intensity = 0.70f * Mathf.Clamp01(wave * 0.5f + 0.5f);
+                    l.enabled = l.intensity > 0.08f;
                 }
-            }
-            _ui.ActivePromptLabel = "";
-        }
-
-        private void TryInteractFocused()
-        {
-            if (_focusedInteractable != null && worldDirector != null)
-            {
-                _focusedInteractable.Interact(worldDirector);
-                UpdateInteractRaycast();
             }
         }
 
@@ -568,6 +683,9 @@ namespace Backrooms.Runtime.Level0
             _footstepSource.pitch = UnityEngine.Random.Range(0.90f, 1.09f) * (crouch ? 0.92f : (sprint ? 1.06f : 1f));
             _footstepLpf.cutoffFrequency = crouch ? 950f : (sprint ? 2600f : 1550f);
             _footstepSource.PlayOneShot(clip, crouch ? 0.16f : (sprint ? 0.42f : 0.36f));
+
+            // Real NavMesh corridor-distance acoustic alert (sprint carries 22m, walk 10m, crouch 3.5m)
+            horrorDirector?.ReportPlayerNoise(_playerTf.position, crouch ? 3.5f : (sprint ? 22f : 10f));
         }
 
         private void ApplyQualityPreset(int idx)

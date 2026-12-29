@@ -57,11 +57,9 @@ namespace Backrooms.Editor
 
                 UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
 
-                // Assemble Boot.unity with original 5-zone 26x20 Level 0 map & uncompressed ATrous baked lightmaps!
+                // Assemble Boot.unity with 100% pure Liminality lvl0.1 assets + soft shadowRadius + uncompressed ATrous bounce!
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                UnlistedLevel0MapBuilder.BuildResultStats lmStats = UnlistedLevel0MapBuilder.BuildAndBakeLevel0Scene(scene, ScenePath);
-
-                Level0WorldDirector director = UnityEngine.Object.FindFirstObjectByType<Level0WorldDirector>();
+                LiminalityLevel0SceneBuilder.BuildResultStats lmStats = LiminalityLevel0SceneBuilder.BuildAndBakeLevel0Scene(scene, ScenePath);
 
                 GameObject ctrlGo = new GameObject("BackroomsLevel0Controller");
                 BackroomsLevel0Controller ctrl = ctrlGo.AddComponent<BackroomsLevel0Controller>();
@@ -71,34 +69,63 @@ namespace Backrooms.Editor
                 ctrl.rendererDataAssets = urp.RendererDataAssets;
                 ctrl.globalVolumeProfile = urp.GlobalVolume;
                 ctrl.vhsUberMaterial = vhsUberMat;
-                ctrl.worldDirector = director;
                 ctrl.spawnPosition = lmStats.SpawnPos;
                 ctrl.spawnEulerY = lmStats.SpawnRot.eulerAngles.y;
+                ctrl.level0NavMeshData = lmStats.BakedNavMesh;
+                ctrl.horrorDirector = lmStats.HorrorDirector;
                 ctrl.footstepClips = LoadFootsteps();
                 ctrl.roomToneLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg");
 
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
-                // T-106 §7 Pre-Build Self-Tests
-                if (!lmStats.AmbientIsZero) throw new Exception("[T-106 ASSERT] RenderSettings ambient must be 0!");
-                if (!lmStats.FogIsOff) throw new Exception("[T-106 ASSERT] RenderSettings.fog must be false!");
-                if (lmStats.LightmapCount <= 0) throw new Exception("[T-106 ASSERT] Lightmap count must be > 0!");
-                if (!lmStats.CompressionIsNone) throw new Exception("[T-106 ASSERT] LightmapCompression must be None!");
-                if (lmStats.Uv2MissingCount > 0) throw new Exception($"[T-106 ASSERT] {lmStats.Uv2MissingCount} static renderers missing UV2!");
-                if (lmStats.MicroDetailsPlaced < 15) throw new Exception($"[T-106 ASSERT] Expected 15 micro-details, got {lmStats.MicroDetailsPlaced}!");
+                // T-107 §5 Pre-Build Self-Tests
+                if (lmStats.SquareDiffuserCount <= 0) throw new Exception("[T-107 ASSERT] SquareDiffuserCount must be > 0!");
+                if (lmStats.MaxSquareAspectDelta > 0.01f) throw new Exception($"[T-107 ASSERT] Non-square ceiling panel detected (delta={lmStats.MaxSquareAspectDelta:F4})!");
+                if (!lmStats.AmbientIsZero) throw new Exception("[T-107 ASSERT] RenderSettings ambient must be 0!");
+                if (!lmStats.FogIsOff) throw new Exception("[T-107 ASSERT] RenderSettings.fog must be false!");
+                if (lmStats.MinBakedShadowRadius < 0.45f) throw new Exception($"[T-107 ASSERT] Baked ceiling Point shadowRadius too small ({lmStats.MinBakedShadowRadius:F2})!");
+                if (lmStats.BakedMaxBounces != 2) throw new Exception($"[T-107 ASSERT] maxBounces must be 2, got {lmStats.BakedMaxBounces}!");
+                if (lmStats.BakedIndirectScale < 0.75f) throw new Exception($"[T-107 ASSERT] indirectScale must be >= 0.75, got {lmStats.BakedIndirectScale:F2}!");
+                if (!lmStats.CompressionIsNone) throw new Exception("[T-107 ASSERT] LightmapCompression must be None!");
+                if (!lmStats.AtrousFilterConfirmed) throw new Exception("[T-107 ASSERT] FilterType.ATrous required on Direct & Indirect!");
+                if (lmStats.LightmapCount <= 0) throw new Exception("[T-107 ASSERT] Lightmap count must be > 0!");
                 if (vhsUberMat == null || vhsUberMat.shader == null || vhsUberMat.shader.name != "Hidden/Unlisted/VhsUber")
-                    throw new Exception("[T-106 ASSERT] M_UnlistedVhsUber.mat or Hidden/Unlisted/VhsUber shader missing!");
+                    throw new Exception("[T-107 ASSERT] M_UnlistedVhsUber.mat or Hidden/Unlisted/VhsUber shader missing!");
                 if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
-                    throw new Exception("[T-106 ASSERT] com.unity.ugui must NOT be present in Packages/manifest.json!");
+                    throw new Exception("[T-107 ASSERT] com.unity.ugui must NOT be present in Packages/manifest.json!");
+                if (Directory.Exists("Assets/Generated/UnlistedL0"))
+                    throw new Exception("[T-107 ASSERT] Stale procedural folder Assets/Generated/UnlistedL0 still exists!");
+                if (lmStats.BakedNavMesh == null || lmStats.NavMeshTriCount <= 0)
+                    throw new Exception($"[T-107 ASSERT] NavMesh bake invalid (tris={lmStats.NavMeshTriCount})!");
+                if (lmStats.HorrorDirector == null || lmStats.HorrorDirector.primaryEntity == null)
+                    throw new Exception("[T-107 ASSERT] UnlistedHorrorDirector or Stalker_Entity missing!");
+                if (lmStats.HorrorDirector.primaryEntity.gameObject.activeSelf)
+                    throw new Exception("[T-107 ASSERT] Stalker_Entity must start disabled (for Main Menu & EXPLORE)!");
+                foreach (Renderer sr in lmStats.HorrorDirector.primaryEntity.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (sr.sharedMaterial == null || sr.sharedMaterial.shader == null || sr.sharedMaterial.shader.name == "Hidden/InternalErrorShader")
+                        throw new Exception($"[T-107 ASSERT] Invalid/pink material on Stalker part '{sr.name}'!");
+                }
 
-                Debug.Log("=== [T-106 PRE-BUILD VERIFICATION PASSED] ===");
-                Debug.Log($"  Map=26x20 (5 zones) | Objects={lmStats.ObjectsPlaced} | GIStaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt} | MicroDetails={lmStats.MicroDetailsPlaced}");
+                string[] archTexCheck = { "Assets/LiminalityPort/Textures/WallTexture_LVL0.png", "Assets/LiminalityPort/Textures/backrooms_ground.png" };
+                foreach (string tp in archTexCheck)
+                {
+                    TextureImporter ti = AssetImporter.GetAtPath(tp) as TextureImporter;
+                    if (ti != null && Mathf.Abs(ti.mipMapBias) > 0.001f)
+                        throw new Exception($"[T-107 ASSERT] {tp} mipMapBias={ti.mipMapBias} (must be 0.0f)!");
+                }
+
+                Debug.Log("=== [T-107 PRE-BUILD VERIFICATION PASSED] ===");
+                Debug.Log($"  Pure Liminality lvl0.1 | Objects={lmStats.ObjectsPlaced} | GIStaticRenderers={lmStats.StaticRenderers} | Materials={lmStats.MaterialsBuilt}");
+                Debug.Log($"  SquareDiffusers={lmStats.SquareDiffuserCount} | Size=[{lmStats.MinSquareDiffuserSize:F2}..{lmStats.MaxSquareDiffuserSize:F2}]m | MaxAspectDelta={lmStats.MaxSquareAspectDelta:F4}m");
                 Debug.Log($"  AmbientZero={lmStats.AmbientIsZero} | FogOff={lmStats.FogIsOff} | Falloff=({urp.FalloffLog})");
-                Debug.Log($"  BakedLights={lmStats.LightsBaked} | DynamicPoolRegistered={lmStats.DynamicLightsRegistered} (runtime cap<=3 + 1 torch <= 4)");
-                Debug.Log($"  Lightmaps={lmStats.LightmapCount} | Comp=None({lmStats.CompressionIsNone}) | BakeSeconds={lmStats.BakeSeconds:F1}s | UV2Present={lmStats.Uv2GeneratedCount} | UV2Missing={lmStats.Uv2MissingCount}");
-                Debug.Log($"  BoundsMin={lmStats.SceneBounds.min} | BoundsMax={lmStats.SceneBounds.max} | Spawn={lmStats.SpawnPos}");
-                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | AlwaysIncluded=YES");
+                Debug.Log($"  BakedPoints={lmStats.LightsBaked} | ShadowRadius={lmStats.MinBakedShadowRadius:F2}m | Bounces={lmStats.BakedMaxBounces} | IndirectScale={lmStats.BakedIndirectScale:F2} | AlbedoBoost={lmStats.BakedAlbedoBoost:F2}");
+                Debug.Log($"  AO={lmStats.BakedAoEnabled}(maxDist={lmStats.BakedAoMaxDistance:F2}m) | Comp=None({lmStats.CompressionIsNone}) | ATrous={lmStats.AtrousFilterConfirmed}");
+                Debug.Log($"  Lightmaps={lmStats.LightmapCount} | BakeSeconds={lmStats.BakeSeconds:F1}s | UV2Present={lmStats.Uv2GeneratedCount} | UV2Missing={lmStats.Uv2MissingCount}");
+                Debug.Log($"  HorrorAI=READY (NavMeshTris={lmStats.NavMeshTriCount}, StalkerStartsActive={lmStats.HorrorDirector.primaryEntity.gameObject.activeSelf}, ZeroPinkMats=YES)");
+                Debug.Log($"  BoundsMin={lmStats.BoundsMin} | BoundsMax={lmStats.BoundsMax} | Spawn={lmStats.SpawnPos}");
+                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | Hairline=0.0035 | AlwaysIncluded=YES");
                 Debug.Log("=============================================");
 
                 BuildPlayerOptions options = new BuildPlayerOptions

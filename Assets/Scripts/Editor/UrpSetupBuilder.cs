@@ -374,12 +374,12 @@ namespace Backrooms.Editor
             profile.name = "GlobalVolumeProfile";
             AssetDatabase.CreateAsset(profile, VolumeProfilePath);
 
-            // T-106 SDR Bloom matched cleanly to Main Camera Profile 2.asset (only lit diffusers glow softly)
+            // T-107 SDR Bloom (tight glow on 1:1 square diffusers only, zero corridor blowout)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 0.95f;
+            bloom.threshold.value = 0.96f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.16f;
+            bloom.intensity.value = 0.14f;
             bloom.scatter.overrideState = true;
             bloom.scatter.value = 0.45f;
             bloom.highQualityFiltering.overrideState = true;

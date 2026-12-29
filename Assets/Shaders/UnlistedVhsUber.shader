@@ -90,14 +90,14 @@ Shader "Hidden/Unlisted/VhsUber"
                 float tear = saturate(max(_TearIntensity, ffwd * 0.75));
                 float trackingAdd = 0.0;
 
-                // 1) Thin head-switching noise band strictly at bottom edge (~3-5 px, 99.3% of frame clean)
-                if (baseUv.y < 0.0065)
+                // 1) Ultra-thin head-switching noise hairline strictly at bottom edge (~2-3 px, 99.6% of frame clean)
+                if (baseUv.y < 0.0035)
                 {
-                    float hsNoise = VhsHashLite(float2(floor(baseUv.y * 512.0), frameT * 3.1));
-                    float hsEdge = 1.0 - smoothstep(0.0, 0.0065, baseUv.y);
-                    uv.x += (hsNoise - 0.5) * 0.018 * hsEdge;
-                    float hsSpeck = VhsHashLite(float2(floor(baseUv.x * 260.0), floor(baseUv.y * 640.0) + frameT * 9.0));
-                    trackingAdd += smoothstep(0.55, 0.98, hsSpeck) * 0.16 * hsEdge;
+                    float hsNoise = VhsHashLite(float2(floor(baseUv.y * 720.0), frameT * 3.1));
+                    float hsEdge = 1.0 - smoothstep(0.0, 0.0035, baseUv.y);
+                    uv.x += (hsNoise - 0.5) * 0.015 * hsEdge;
+                    float hsSpeck = VhsHashLite(float2(floor(baseUv.x * 280.0), floor(baseUv.y * 760.0) + frameT * 9.0));
+                    trackingAdd += smoothstep(0.55, 0.98, hsSpeck) * 0.14 * hsEdge;
                 }
 
                 // 2) Tracking bands ONLY during PAUSE (2 upward-crawling bands), FFWD, Glitch Burst, or Panic (0.0 when idle!)
