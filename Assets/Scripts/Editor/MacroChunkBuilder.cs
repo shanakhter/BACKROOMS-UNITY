@@ -84,6 +84,52 @@ namespace Backrooms.Editor
             public float MaxDelta;
         }
 
+        public static readonly string[] ChunkIds =
+        {
+            "MC_01_GrandPillarHall",
+            "MC_02_WideGallery_NS",
+            "MC_03_SplitMezzanineHall",
+            "MC_04_CornerAtrium_NE",
+            "MC_05_OffsetPartitions_4Way",
+            "MC_06_DarkVoidCrossing",
+            "MC_07_DoubleArchBay_NS",
+            "MC_08_TIntersection_Grand",
+            "MC_09_DeadEndAlcove_N",
+            "MC_10_ExitVestibule_N"
+        };
+
+        public static PrefabLightmapData[] LoadSavedChunkPrefabs()
+        {
+            PrefabLightmapData[] arr = new PrefabLightmapData[ChunkIds.Length];
+            for (int i = 0; i < ChunkIds.Length; i++)
+            {
+                string prefabPath = $"{PrefabsDir}/{ChunkIds[i]}.prefab";
+                GameObject go = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                PrefabLightmapData pld = go != null ? go.GetComponent<PrefabLightmapData>() : null;
+                if (pld == null)
+                    throw new Exception($"[T-108] LoadSavedChunkPrefabs failed at {prefabPath} (go={go != null})!");
+                arr[i] = pld;
+            }
+            return arr;
+        }
+
+        public static ChunkMaterialSet LoadSavedMaterialSet()
+        {
+            return new ChunkMaterialSet
+            {
+                WallLit = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Wall_Lit.mat"),
+                WallDark = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Wall_Dark.mat"),
+                CarpetLit = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Carpet_Lit.mat"),
+                CarpetDark = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Carpet_Dark.mat"),
+                RoofLit = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Roof_Lit.mat"),
+                RoofDark = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Roof_Dark.mat"),
+                Concrete = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Concrete.mat"),
+                DoorWood = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Door.mat"),
+                DiffuserLit = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Diffuser_Lit.mat"),
+                DiffuserDark = AssetDatabase.LoadAssetAtPath<Material>($"{GenMatsDir}/M_MC_Diffuser_Dark.mat")
+            };
+        }
+
         public static BakeSummary BuildAll10ChunksAndNavMeshes()
         {
             Directory.CreateDirectory(PrefabsDir);
@@ -96,19 +142,7 @@ namespace Backrooms.Editor
             ChunkMaterialSet mats = BuildSharedMaterials();
             LightingSettings ls = CreateChunkLightingSettings();
 
-            string[] ids =
-            {
-                "MC_01_GrandPillarHall",
-                "MC_02_WideGallery_NS",
-                "MC_03_SplitMezzanineHall",
-                "MC_04_CornerAtrium_NE",
-                "MC_05_OffsetPartitions_4Way",
-                "MC_06_DarkVoidCrossing",
-                "MC_07_DoubleArchBay_NS",
-                "MC_08_TIntersection_Grand",
-                "MC_09_DeadEndAlcove_N",
-                "MC_10_ExitVestibule_N"
-            };
+            string[] ids = ChunkIds;
 
             int[] masks = { 15, 5, 11, 3, 15, 15, 5, 11, 1, 1 };
 

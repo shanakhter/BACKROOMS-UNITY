@@ -80,15 +80,20 @@ namespace Backrooms.Editor
 
                 GameObject genGo = new GameObject("MacroChunkWorldGenerator");
                 MacroChunkWorldGenerator gen = genGo.AddComponent<MacroChunkWorldGenerator>();
-                gen.chunkPrefabs = bakeSum.Prefabs;
-                gen.diffuserLitMat = bakeSum.Materials.DiffuserLit;
-                gen.diffuserDarkMat = bakeSum.Materials.DiffuserDark;
-                gen.wallLitMat = bakeSum.Materials.WallLit;
-                gen.wallDarkMat = bakeSum.Materials.WallDark;
-                gen.floorLitMat = bakeSum.Materials.CarpetLit;
-                gen.floorDarkMat = bakeSum.Materials.CarpetDark;
-                gen.roofLitMat = bakeSum.Materials.RoofLit;
-                gen.roofDarkMat = bakeSum.Materials.RoofDark;
+                // Load fresh disk references AFTER NewScene so Unity never unloads native prefab handles!
+                PrefabLightmapData[] freshPrefabs = MacroChunkBuilder.LoadSavedChunkPrefabs();
+                MacroChunkBuilder.ChunkMaterialSet freshMats = MacroChunkBuilder.LoadSavedMaterialSet();
+                gen.chunkPrefabs = freshPrefabs;
+                gen.diffuserLitMat = freshMats.DiffuserLit;
+                gen.diffuserDarkMat = freshMats.DiffuserDark;
+                gen.wallLitMat = freshMats.WallLit;
+                gen.wallDarkMat = freshMats.WallDark;
+                gen.floorLitMat = freshMats.CarpetLit;
+                gen.floorDarkMat = freshMats.CarpetDark;
+                gen.roofLitMat = freshMats.RoofLit;
+                gen.roofDarkMat = freshMats.RoofDark;
+                bakeSum.Prefabs = freshPrefabs;
+                bakeSum.Materials = freshMats;
                 gen.ballastHumClips = LoadOptionalAudioArray("Assets/Resources/Audio/Ambience/BallastHum");
                 gen.exitDraftClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/ExitDraft.ogg");
                 gen.relayClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/RelayClick.ogg");
