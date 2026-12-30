@@ -533,7 +533,6 @@ namespace Backrooms.Runtime.World
                 width = 5.5f,
                 bidirectional = true,
                 costModifier = -1,
-                autoUpdate = false,
                 area = 0
             };
             NavMeshLinkInstance inst = NavMesh.AddLink(data);
