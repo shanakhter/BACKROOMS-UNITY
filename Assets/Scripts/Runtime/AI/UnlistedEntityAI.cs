@@ -72,6 +72,9 @@ namespace Backrooms.Runtime.AI
         private bool _wasVisible;
         private float _swayPhase;
         private float _activeGraceTimer;
+        private float _progressTimer;
+        private float _totalStuckTimer;
+        private Vector3 _lastProgressPos;
 
         private Quaternion _headRestRot = Quaternion.identity;
         private Quaternion _torsoRestRot = Quaternion.identity;
@@ -144,17 +147,20 @@ namespace Backrooms.Runtime.AI
             _idleTimer = 0f;
             _repathTimer = 0f;
             _hesitationCd = 0f;
+            _progressTimer = 0f;
+            _totalStuckTimer = 0f;
             _activeGraceTimer = 4.0f; // Fair spawn grace so player never gets instant-killed!
             gameObject.SetActive(true);
 
             if (_agent != null)
             {
-                if (NavMesh.SamplePosition(worldPos, out NavMeshHit hit, 5f, NavMesh.AllAreas))
+                if (NavMesh.SamplePosition(worldPos, out NavMeshHit hit, 6f, NavMesh.AllAreas))
                     transform.position = hit.position;
                 else
                     transform.position = worldPos;
                 _agent.Warp(transform.position);
                 _agent.isStopped = false;
+                _lastProgressPos = transform.position;
             }
             else
             {
@@ -271,7 +277,59 @@ namespace Backrooms.Runtime.AI
             }
 
             _tree?.Tick(Blackboard, dt);
+            CheckAndRecoverIfStuck(dt);
             UpdateFacingAndEerieSway(dt);
+        }
+
+        private void CheckAndRecoverIfStuck(float dt)
+        {
+            if (_agent == null || !_agent.isOnNavMesh || _agent.isStopped)
+            {
+                _progressTimer = 0f;
+                return;
+            }
+
+            // Detect partial/invalid path hugging a wall OR stalled progress < 0.35m over 1.2s
+            _progressTimer += dt;
+            if (_progressTimer < 1.2f) return;
+            _progressTimer = 0f;
+
+            float moved = Vector3.Distance(transform.position, _lastProgressPos);
+            _lastProgressPos = transform.position;
+
+            bool badPath = _agent.hasPath && (_agent.pathStatus == NavMeshPathStatus.PathInvalid ||
+                           (_agent.pathStatus == NavMeshPathStatus.PathPartial && _agent.remainingDistance < 1.8f));
+
+            if (moved < 0.35f || badPath)
+            {
+                _totalStuckTimer += 1.2f;
+                // First recovery: drop blocked target & immediately pick a clean center-hall waypoint!
+                Blackboard.hasTargetPos = false;
+                Blackboard.hasRecentlyHeardSound = false;
+                _idleTimer = 0f;
+                _repathTimer = 0f;
+                if (_director != null && _director.TrySamplePointInPatrolRing(out Vector3 escapePt, 1f))
+                {
+                    Blackboard.currentTargetPos = escapePt;
+                    Blackboard.hasTargetPos = true;
+                    _agent.SetDestination(escapePt);
+                }
+
+                // Hard failsafe: if somehow wedged >= 3.6s out of player's direct view, relocate cleanly!
+                if (_totalStuckTimer >= 3.6f && !Blackboard.playerVisibleNow && _director != null)
+                {
+                    _totalStuckTimer = 0f;
+                    if (_director.TryFindOutOfSightNavPoint(24f, 40f, out Vector3 reloc))
+                    {
+                        TeleportTo(reloc);
+                        _lastProgressPos = reloc;
+                    }
+                }
+            }
+            else
+            {
+                _totalStuckTimer = 0f;
+            }
         }
 
         private void EvaluateSightAndTorch()
@@ -446,7 +504,27 @@ namespace Backrooms.Runtime.AI
             if (_repathTimer <= 0f)
             {
                 _repathTimer = repathInterval;
-                _agent.SetDestination(destination);
+                if (_pathCache == null) _pathCache = new NavMeshPath();
+                if (NavMesh.CalculatePath(transform.position, destination, NavMesh.AllAreas, _pathCache) &&
+                    _pathCache.status == NavMeshPathStatus.PathComplete)
+                {
+                    _agent.SetPath(_pathCache);
+                }
+                else
+                {
+                    // Never push nose straight into a wall for an unreachable/partial goal!
+                    if (NavMesh.SamplePosition(destination, out NavMeshHit hit, 5.0f, NavMesh.AllAreas) &&
+                        NavMesh.CalculatePath(transform.position, hit.position, NavMesh.AllAreas, _pathCache) &&
+                        _pathCache.status == NavMeshPathStatus.PathComplete)
+                    {
+                        _agent.SetPath(_pathCache);
+                    }
+                    else
+                    {
+                        Blackboard.hasTargetPos = false;
+                        Blackboard.hasRecentlyHeardSound = false;
+                    }
+                }
             }
         }
 

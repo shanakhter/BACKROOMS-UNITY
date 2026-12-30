@@ -246,13 +246,14 @@ namespace Backrooms.Editor
             entity.transform.SetParent(dirGo.transform, false);
 
             NavMeshAgent agent = entity.AddComponent<NavMeshAgent>();
-            agent.radius = 0.45f;
-            agent.height = 2.65f;
+            agent.radius = 0.58f; // Matches NavMesh bake clearance so wide tendrils stay out of walls!
+            agent.height = 2.15f;
             agent.baseOffset = 0f; // STRICT y=0 grounded onto continuous NavMesh!
             agent.speed = 2.0f;
-            agent.angularSpeed = 280f;
-            agent.acceleration = 12f;
-            agent.stoppingDistance = 0.6f;
+            agent.angularSpeed = 300f;
+            agent.acceleration = 14f;
+            agent.stoppingDistance = 0.65f;
+            agent.obstacleAvoidanceType = ObstacleAvoidanceType.MedQualityObstacleAvoidance;
 
             UnlistedEntityAI ai = entity.AddComponent<UnlistedEntityAI>();
 
@@ -321,10 +322,8 @@ namespace Backrooms.Editor
                 Transform shoulderR = FindBoneByContains(model.transform, "shoulder r");
                 Transform headBone = FindBoneByContains(model.transform, "head") ?? FindBoneByContains(model.transform, "neck");
 
-                // CRITICAL T-109c FIX: Automatically stand Sketchfab model UPRIGHT onto +Y and facing +Z
-                // using real bone spine (hip -> chest) and shoulder axis (shoulderR - shoulderL),
-                // so it NEVER lies sideways on the carpet or crab-walks!
-                Vector3 normSize = AlignAndNormalizeModelUpright(model, entity.transform, 2.55f, hipBone, chestBone, shoulderL, shoulderR, out string orientLog);
+                // CRITICAL T-109d: Tower menacingly at 3.25m tall (1.5m above player's 1.77m eye height, still clears 4.00m low halls!)
+                Vector3 normSize = AlignAndNormalizeModelUpright(model, entity.transform, 3.25f, hipBone, chestBone, shoulderL, shoulderR, out string orientLog);
 
                 ai.torsoPivot = chestBone ?? hipBone;
                 ai.headPivot = headBone;
@@ -332,7 +331,7 @@ namespace Backrooms.Editor
                 ai.armRPivot = shoulderR;
                 ai.isFullModelGlb = true;
                 usingRealGlb = true;
-                Debug.Log($"[T-109c][Entity] Hooked Bacteria.glb -> renderers={rends.Length} tris={totalTris} mats={matCount} hasTex={hasTex} normSize={normSize} {orientLog}");
+                Debug.Log($"[T-109d][Entity] Hooked Bacteria.glb -> renderers={rends.Length} tris={totalTris} mats={matCount} hasTex={hasTex} normSize={normSize} {orientLog}");
             }
             else
             {

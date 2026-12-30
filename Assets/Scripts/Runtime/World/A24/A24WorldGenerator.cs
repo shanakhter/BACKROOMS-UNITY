@@ -147,21 +147,30 @@ namespace Backrooms.Runtime.World.A24
         {
             List<NavMeshBuildMarkup> markups = new List<NavMeshBuildMarkup>();
             List<NavMeshBuildSource> sources = new List<NavMeshBuildSource>();
-            Bounds worldBounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(A24WorldPlan.WorldSize + 2f, 8.0f, A24WorldPlan.WorldSize + 2f));
-            NavMeshBuilder.CollectSources(worldBounds, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+            // Collect STRICTLY from the generated world's PhysicsColliders (never Player CharacterController or AI!)
+            Transform colRoot = (_built != null && _built.Root != null) ? _built.Root.transform.Find("PhysicsColliders") : null;
+            if (colRoot != null)
+            {
+                NavMeshBuilder.CollectSources(colRoot, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+            }
+            else
+            {
+                Bounds worldBounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(A24WorldPlan.WorldSize + 2f, 8.0f, A24WorldPlan.WorldSize + 2f));
+                NavMeshBuilder.CollectSources(worldBounds, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, markups, sources);
+            }
 
             NavMeshBuildSettings settings = NavMesh.GetSettingsByID(0);
-            settings.agentRadius = 0.45f;
+            settings.agentRadius = 0.58f; // Keeps wide Bacteria tendrils cleanly off wall faces while still fitting 2m slits!
             settings.agentHeight = 2.15f;
             settings.agentSlope = 45f;
             settings.agentClimb = 0.35f;
 
-            // CRITICAL FIX: BuildNavMeshData position MUST be Vector3.zero so floor Y stays 0.00m (NOT -1.5m!).
+            // CRITICAL: BuildNavMeshData position MUST be Vector3.zero so floor Y stays 0.00m!
             Bounds localBounds = new Bounds(new Vector3(0f, 1.5f, 0f), new Vector3(A24WorldPlan.WorldSize + 2f, 8.0f, A24WorldPlan.WorldSize + 2f));
             _navData = NavMeshBuilder.BuildNavMeshData(settings, sources, localBounds, Vector3.zero, Quaternion.identity);
             if (_navData == null)
             {
-                Debug.LogError("[T-109][NavMesh] BuildNavMeshData returned null!");
+                Debug.LogError("[T-109d][NavMesh] BuildNavMeshData returned null!");
                 return 0;
             }
             _navInst = NavMesh.AddNavMeshData(_navData, Vector3.zero, Quaternion.identity);

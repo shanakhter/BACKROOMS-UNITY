@@ -158,16 +158,26 @@ namespace Backrooms.Runtime.AI
             if (playerTransform == null)
                 return false;
 
-            float r = Mathf.Max(8f, ActivePatrolRadius * radiusScale);
-            for (int attempt = 0; attempt < 6; attempt++)
+            float r = Mathf.Max(10f, ActivePatrolRadius * radiusScale);
+            for (int attempt = 0; attempt < 16; attempt++)
             {
                 Vector2 rnd = UnityEngine.Random.insideUnitCircle * r;
                 Vector3 candidate = playerTransform.position + new Vector3(rnd.x, 0f, rnd.y);
-                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 6.0f, NavMesh.AllAreas))
+                if (!NavMesh.SamplePosition(candidate, out NavMeshHit hit, 6.0f, NavMesh.AllAreas))
+                    continue;
+                // Require clean wall clearance so entity stalks through open halls instead of hugging walls!
+                if (NavMesh.FindClosestEdge(hit.position, out NavMeshHit edgeHit, NavMesh.AllAreas) && edgeHit.distance < 0.72f)
+                    continue;
+                // Verify entity can actually walk a COMPLETE path there (never dead-end behind solid wall!)
+                if (primaryEntity != null && primaryEntity.gameObject.activeInHierarchy)
                 {
-                    pos = hit.position;
-                    return true;
+                    if (_pathCache == null) _pathCache = new NavMeshPath();
+                    if (!NavMesh.CalculatePath(primaryEntity.transform.position, hit.position, NavMesh.AllAreas, _pathCache) ||
+                        _pathCache.status != NavMeshPathStatus.PathComplete)
+                        continue;
                 }
+                pos = hit.position;
+                return true;
             }
             return false;
         }
@@ -181,7 +191,7 @@ namespace Backrooms.Runtime.AI
             Vector3 pPos = playerTransform.position;
             Vector3 pFwd = playerCamera != null ? playerCamera.transform.forward : playerTransform.forward;
 
-            for (int attempt = 0; attempt < 16; attempt++)
+            for (int attempt = 0; attempt < 28; attempt++)
             {
                 float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
                 float dist = UnityEngine.Random.Range(minDist, maxDist);
@@ -190,12 +200,16 @@ namespace Backrooms.Runtime.AI
                 if (!NavMesh.SamplePosition(sample, out NavMeshHit hit, 6.0f, NavMesh.AllAreas))
                     continue;
 
+                // Strictly reject wall-hugging spawn spots so Bacteria never spawns sticking through a wall!
+                if (NavMesh.FindClosestEdge(hit.position, out NavMeshHit edgeHit, NavMesh.AllAreas) && edgeHit.distance < 0.90f)
+                    continue;
+
                 Vector3 toCandidate = hit.position - pPos;
                 float flatDist = new Vector2(toCandidate.x, toCandidate.z).magnitude;
                 if (flatDist < minDist)
                     continue;
 
-                // Prefer behind camera OR obstructed by solid lvl0.1 wall
+                // Prefer behind camera OR obstructed by solid wall
                 bool behind = Vector3.Dot(pFwd, toCandidate.normalized) < 0.25f;
                 bool occluded = Physics.Linecast(pPos + Vector3.up * 1.4f, hit.position + Vector3.up * 1.4f, ~0, QueryTriggerInteraction.Ignore);
                 if (!behind && !occluded)
