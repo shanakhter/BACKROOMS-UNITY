@@ -54,6 +54,7 @@ namespace Backrooms.Editor
 
                 ConfigureAndroidPlayerAndAudio();
                 EnsureAlwaysIncludedShaders();
+                ConfigureLightmapShaderStripping();
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
                 Material vhsUberMat = BuildVhsUberMaterial($"{ResMatsDir}/M_UnlistedVhsUber.mat");
@@ -117,6 +118,13 @@ namespace Backrooms.Editor
                 ctrl.entityStingerClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Stinger.ogg");
                 ctrl.entityCatchScream = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/CatchScream.ogg");
                 ctrl.flashlightClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/FlashlightClick.ogg");
+
+                // Anchor a real baked lightmap on Boot.unity so URP NEVER strips LIGHTMAP_ON from Android shaders!
+                if (freshPrefabs[0] != null && freshPrefabs[0].lightmapColorTextures != null && freshPrefabs[0].lightmapColorTextures.Length > 0)
+                {
+                    LightmapSettings.lightmapsMode = LightmapsMode.NonDirectional;
+                    LightmapSettings.lightmaps = new[] { new LightmapData { lightmapColor = freshPrefabs[0].lightmapColorTextures[0] } };
+                }
 
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
@@ -192,6 +200,8 @@ namespace Backrooms.Editor
                 throw new Exception("[T-108 ASSERT] M_UnlistedVhsUber.mat or Hidden/Unlisted/VhsUber missing!");
             if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
                 throw new Exception("[T-108 ASSERT] com.unity.ugui must NOT be present in Packages/manifest.json!");
+            if (!File.ReadAllText("ProjectSettings/GraphicsSettings.asset").Contains("m_LightmapKeepPlain: 1"))
+                throw new Exception("[T-108 ASSERT] GraphicsSettings must keep LIGHTMAP_ON (m_LightmapKeepPlain: 1)!");
 
             float audioMb = MeasureDirSizeMb("Assets/Resources/Audio");
             if (audioMb > 12.0f)
@@ -368,6 +378,38 @@ namespace Backrooms.Editor
             {
                 Debug.LogWarning($"[Backrooms: Unlisted] SteamAudioSettings config skipped: {exc.Message}");
             }
+        }
+
+        private static void ConfigureLightmapShaderStripping()
+        {
+            // CRITICAL for runtime PrefabLightmapData: Boot.unity starts empty, so force Custom lightmap
+            // stripping to KEEP LIGHTMAP_ON (NonDirectional / Plain + DirCombined + ShadowMask)!
+            UnityEngine.Object[] gsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (gsAssets == null || gsAssets.Length == 0) return;
+            SerializedObject so = new SerializedObject(gsAssets[0]);
+            SetSerializedInt(so, "m_LightmapStripping", 1); // Custom
+            SetSerializedBool(so, "m_LightmapKeepPlain", true);
+            SetSerializedBool(so, "m_LightmapKeepDirCombined", true);
+            SetSerializedBool(so, "m_LightmapKeepShadowMask", true);
+            SetSerializedBool(so, "m_LightmapKeepDynamicPlain", false);
+            SetSerializedBool(so, "m_LightmapKeepDynamicDirCombined", false);
+            SetSerializedBool(so, "m_LightmapKeepSubtractive", false);
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(gsAssets[0]);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[T-108][Graphics] Locked Custom Lightmap Stripping: KeepPlain=1 (LIGHTMAP_ON), KeepDirCombined=1, KeepShadowMask=1.");
+        }
+
+        private static void SetSerializedInt(SerializedObject so, string prop, int val)
+        {
+            SerializedProperty p = so.FindProperty(prop);
+            if (p != null) p.intValue = val;
+        }
+
+        private static void SetSerializedBool(SerializedObject so, string prop, bool val)
+        {
+            SerializedProperty p = so.FindProperty(prop);
+            if (p != null) p.boolValue = val;
         }
 
         private static void EnsureAlwaysIncludedShaders()

@@ -29,8 +29,8 @@ namespace Backrooms.Editor
     {
         public const float ChunkSize = 24.0f;
         public const float HalfChunk = 12.0f;
-        public const float StdCeilingY = 3.4f;
-        public const float CofferCeilingY = 4.5f;
+        public const float StdCeilingY = 4.65f;    // Verified 1:1 Liminality lvl0.1 ceiling height (4.626m-4.676m)
+        public const float CofferCeilingY = 5.80f; // Monumental grand hall coffered bay height
         public const float WallThick = 0.60f;
         public const float PortalHalfWidth = 3.0f; // 6.0m universal portal width
         public const float DiffuserSize = 1.20f;   // Strict 1:1 square
@@ -312,7 +312,7 @@ namespace Backrooms.Editor
 
             // Floor slab: Y = [-0.25 .. 0.00]
             AddStaticBox(parent, $"{id}_Floor", new Vector3(0f, -0.125f, 0f), new Vector3(ChunkSize, 0.25f, ChunkSize),
-                floorMat, 3.0f, 3.0f, concreteInner ? null : refs.Floors, true);
+                floorMat, 3.6f, 3.6f, concreteInner ? null : refs.Floors, true);
 
             // Ceiling (standard 3.4m or coffered 4.5m central bay!)
             if (!cofferBay)
@@ -334,10 +334,10 @@ namespace Backrooms.Editor
                 // 4 coffer fascia walls (Y = 3.4 .. 4.5)
                 float cofferH = CofferCeilingY - StdCeilingY;
                 float cofferMidY = StdCeilingY + cofferH * 0.5f;
-                AddStaticBox(parent, $"{id}_CofferWallN", new Vector3(0f, cofferMidY, 7.15f), new Vector3(14.6f, cofferH, 0.30f), wallMat, 3.0f, 3.4f, concreteInner ? null : refs.Walls, false);
-                AddStaticBox(parent, $"{id}_CofferWallS", new Vector3(0f, cofferMidY, -7.15f), new Vector3(14.6f, cofferH, 0.30f), wallMat, 3.0f, 3.4f, concreteInner ? null : refs.Walls, false);
-                AddStaticBox(parent, $"{id}_CofferWallE", new Vector3(7.15f, cofferMidY, 0f), new Vector3(0.30f, cofferH, 14.0f), wallMat, 3.0f, 3.4f, concreteInner ? null : refs.Walls, false);
-                AddStaticBox(parent, $"{id}_CofferWallW", new Vector3(-7.15f, cofferMidY, 0f), new Vector3(0.30f, cofferH, 14.0f), wallMat, 3.0f, 3.4f, concreteInner ? null : refs.Walls, false);
+                AddStaticBox(parent, $"{id}_CofferWallN", new Vector3(0f, cofferMidY, 7.15f), new Vector3(14.6f, cofferH, 0.30f), wallMat, 3.0f, StdCeilingY, concreteInner ? null : refs.Walls, false);
+                AddStaticBox(parent, $"{id}_CofferWallS", new Vector3(0f, cofferMidY, -7.15f), new Vector3(14.6f, cofferH, 0.30f), wallMat, 3.0f, StdCeilingY, concreteInner ? null : refs.Walls, false);
+                AddStaticBox(parent, $"{id}_CofferWallE", new Vector3(7.15f, cofferMidY, 0f), new Vector3(0.30f, cofferH, 14.0f), wallMat, 3.0f, StdCeilingY, concreteInner ? null : refs.Walls, false);
+                AddStaticBox(parent, $"{id}_CofferWallW", new Vector3(-7.15f, cofferMidY, 0f), new Vector3(0.30f, cofferH, 14.0f), wallMat, 3.0f, StdCeilingY, concreteInner ? null : refs.Walls, false);
             }
 
             // Perimeter walls along N (+Z), E (+X), S (-Z), W (-X) with universal centered 6.0m portals!
@@ -354,7 +354,7 @@ namespace Backrooms.Editor
             {
                 Vector3 pos = alongX ? new Vector3(0f, cy, offset) : new Vector3(offset, cy, 0f);
                 Vector3 size = alongX ? new Vector3(ChunkSize, StdCeilingY, WallThick) : new Vector3(WallThick, StdCeilingY, ChunkSize);
-                AddStaticBox(parent, name, pos, size, mat, 3.0f, 3.4f, wallTrack, true);
+                AddStaticBox(parent, name, pos, size, mat, 3.0f, StdCeilingY, wallTrack, true);
             }
             else
             {
@@ -364,8 +364,8 @@ namespace Backrooms.Editor
                 Vector3 pA = alongX ? new Vector3(-segOff, cy, offset) : new Vector3(offset, cy, -segOff);
                 Vector3 pB = alongX ? new Vector3(segOff, cy, offset) : new Vector3(offset, cy, segOff);
                 Vector3 sz = alongX ? new Vector3(segLen, StdCeilingY, WallThick) : new Vector3(WallThick, StdCeilingY, segLen);
-                AddStaticBox(parent, name + "_A", pA, sz, mat, 3.0f, 3.4f, wallTrack, true);
-                AddStaticBox(parent, name + "_B", pB, sz, mat, 3.0f, 3.4f, wallTrack, true);
+                AddStaticBox(parent, name + "_A", pA, sz, mat, 3.0f, StdCeilingY, wallTrack, true);
+                AddStaticBox(parent, name + "_B", pB, sz, mat, 3.0f, StdCeilingY, wallTrack, true);
             }
         }
 
@@ -375,13 +375,16 @@ namespace Backrooms.Editor
 
             switch (archIdx)
             {
-                case 1: // MC_01_GrandPillarHall (4-way, 4.5m coffered bay, asymmetric 2x2m pillars, 2 sparse lights)
+                case 1: // MC_01_GrandPillarHall (4-way, 5.8m coffered bay, asymmetric 2x2m pillars, 5 evenly lit square panels)
                     AddPillar(parent, $"{id}_P1", -5.2f, -4.4f, 2.0f, CofferCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_P2", 5.0f, -5.0f, 2.0f, CofferCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_P3", -4.6f, 5.1f, 2.0f, CofferCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_P4", 5.3f, 4.2f, 2.0f, CofferCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, CofferCeilingY, 0f, warmCol, 1.18f, 13.5f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 8.6f, warmCol, 1.08f, 11.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, CofferCeilingY, 0f, warmCol, 1.48f, 17.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 8.8f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 0f, StdCeilingY, -8.8f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L4", 8.8f, StdCeilingY, 0f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L5", -8.8f, StdCeilingY, 0f, warmCol, 1.32f, 15.0f, mats, refs);
                     break;
 
                 case 2: // MC_02_WideGallery_NS (9m gallery flanked by shadowed alcove pillars)
@@ -389,66 +392,73 @@ namespace Backrooms.Editor
                     AddPillar(parent, $"{id}_W2", -6.0f, 5.5f, 1.4f, StdCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_E1", 6.0f, -5.5f, 1.4f, StdCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_E2", 6.0f, 5.5f, 1.4f, StdCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, -6.2f, warmCol, 1.10f, 12.0f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 0f, warmCol, 1.15f, 12.5f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L3", 0f, StdCeilingY, 6.2f, warmCol, 1.10f, 12.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, -7.2f, warmCol, 1.35f, 15.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 0f, warmCol, 1.42f, 16.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 0f, StdCeilingY, 7.2f, warmCol, 1.35f, 15.5f, mats, refs);
                     break;
 
-                case 3: // MC_03_SplitMezzanineHall (3-way N/E/W, 4.5m coffered bay + stepped divider)
-                    AddStaticBox(parent, $"{id}_LowDivider", new Vector3(0f, 1.7f, -4.5f), new Vector3(8.5f, 3.4f, 0.7f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
+                case 3: // MC_03_SplitMezzanineHall (3-way N/E/W, 5.8m coffered bay + full-height divider)
+                    AddStaticBox(parent, $"{id}_LowDivider", new Vector3(0f, StdCeilingY * 0.5f, -4.5f), new Vector3(8.5f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
                     AddPillar(parent, $"{id}_P1", -5.2f, 4.5f, 1.8f, CofferCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_P2", 5.2f, 4.5f, 1.8f, CofferCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, CofferCeilingY, 1.5f, warmCol, 1.20f, 13.5f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", 6.8f, StdCeilingY, 0f, warmCol, 1.05f, 11.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, CofferCeilingY, 1.5f, warmCol, 1.48f, 17.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", 8.2f, StdCeilingY, 0f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", -8.2f, StdCeilingY, 0f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L4", 0f, StdCeilingY, 8.8f, warmCol, 1.30f, 15.0f, mats, refs);
                     break;
 
                 case 4: // MC_04_CornerAtrium_NE (open diagonal sightline + huge corner void pillar)
                     AddPillar(parent, $"{id}_PCenter", -3.2f, -3.2f, 2.2f, StdCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 2.2f, StdCeilingY, 2.2f, warmCol, 1.14f, 12.5f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", -6.5f, StdCeilingY, 6.5f, warmCol, 1.06f, 11.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 2.2f, StdCeilingY, 2.2f, warmCol, 1.40f, 16.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", -6.5f, StdCeilingY, 6.5f, warmCol, 1.30f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 6.5f, StdCeilingY, -6.5f, warmCol, 1.28f, 14.5f, mats, refs);
                     break;
 
                 case 5: // MC_05_OffsetPartitions_4Way (sprawling office partitions with 6-8m lanes)
-                    AddStaticBox(parent, $"{id}_PartA", new Vector3(-4.8f, 1.7f, -1.8f), new Vector3(0.55f, StdCeilingY, 7.2f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddStaticBox(parent, $"{id}_PartB", new Vector3(4.8f, 1.7f, 2.0f), new Vector3(0.55f, StdCeilingY, 7.2f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 0f, warmCol, 1.12f, 12.0f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", -7.8f, StdCeilingY, 6.8f, warmCol, 1.05f, 11.0f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L3", 7.8f, StdCeilingY, -6.8f, warmCol, 1.05f, 11.0f, mats, refs);
+                    AddStaticBox(parent, $"{id}_PartA", new Vector3(-4.8f, StdCeilingY * 0.5f, -1.8f), new Vector3(0.55f, StdCeilingY, 7.2f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddStaticBox(parent, $"{id}_PartB", new Vector3(4.8f, StdCeilingY * 0.5f, 2.0f), new Vector3(0.55f, StdCeilingY, 7.2f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 0f, warmCol, 1.38f, 15.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", -7.8f, StdCeilingY, 6.8f, warmCol, 1.30f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 7.8f, StdCeilingY, -6.8f, warmCol, 1.30f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L4", 0f, StdCeilingY, 8.8f, warmCol, 1.28f, 14.5f, mats, refs);
                     break;
 
                 case 6: // MC_06_DarkVoidCrossing (4-way, ONLY 1 lit square panel -> massive true #000000 void!)
                     AddPillar(parent, $"{id}_PV1", -6.5f, -6.5f, 1.6f, StdCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_PV2", 6.5f, 6.5f, 1.6f, StdCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 0f, warmCol, 1.05f, 11.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 0f, warmCol, 1.24f, 14.0f, mats, refs);
                     break;
 
                 case 7: // MC_07_DoubleArchBay_NS (twin deep 6m wide interior archways)
-                    AddStaticBox(parent, $"{id}_Arch1L", new Vector3(-7.6f, 1.7f, -4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddStaticBox(parent, $"{id}_Arch1R", new Vector3(7.6f, 1.7f, -4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddStaticBox(parent, $"{id}_Arch2L", new Vector3(-7.6f, 1.7f, 4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddStaticBox(parent, $"{id}_Arch2R", new Vector3(7.6f, 1.7f, 4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, -7.8f, warmCol, 1.12f, 12.0f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 7.8f, warmCol, 1.12f, 12.0f, mats, refs);
+                    AddStaticBox(parent, $"{id}_Arch1L", new Vector3(-7.6f, StdCeilingY * 0.5f, -4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddStaticBox(parent, $"{id}_Arch1R", new Vector3(7.6f, StdCeilingY * 0.5f, -4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddStaticBox(parent, $"{id}_Arch2L", new Vector3(-7.6f, StdCeilingY * 0.5f, 4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddStaticBox(parent, $"{id}_Arch2R", new Vector3(7.6f, StdCeilingY * 0.5f, 4.0f), new Vector3(8.2f, StdCeilingY, 0.7f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, -7.8f, warmCol, 1.36f, 15.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 0f, warmCol, 1.32f, 15.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 0f, StdCeilingY, 7.8f, warmCol, 1.36f, 15.5f, mats, refs);
                     break;
 
                 case 8: // MC_08_TIntersection_Grand (long 24m cross-axis sightline N/E/W)
-                    AddStaticBox(parent, $"{id}_BackBaffle", new Vector3(0f, 1.7f, -8.8f), new Vector3(7.5f, StdCeilingY, 0.6f), mats.WallLit, 3.0f, 3.4f, refs.Walls, true);
-                    AddSquareFixture(parent, $"{id}_L1", -7.2f, StdCeilingY, 0f, warmCol, 1.08f, 12.0f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 2.5f, warmCol, 1.14f, 12.5f, mats, refs);
-                    AddSquareFixture(parent, $"{id}_L3", 7.2f, StdCeilingY, 0f, warmCol, 1.08f, 12.0f, mats, refs);
+                    AddStaticBox(parent, $"{id}_BackBaffle", new Vector3(0f, StdCeilingY * 0.5f, -8.8f), new Vector3(7.5f, StdCeilingY, 0.6f), mats.WallLit, 3.0f, StdCeilingY, refs.Walls, true);
+                    AddSquareFixture(parent, $"{id}_L1", -7.8f, StdCeilingY, 0f, warmCol, 1.34f, 15.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L2", 0f, StdCeilingY, 2.0f, warmCol, 1.40f, 16.0f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L3", 7.8f, StdCeilingY, 0f, warmCol, 1.34f, 15.5f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L4", 0f, StdCeilingY, 8.8f, warmCol, 1.30f, 15.0f, mats, refs);
                     break;
 
                 case 9: // MC_09_DeadEndAlcove_N (1-way cap, dark back ambush pocket)
                     AddPillar(parent, $"{id}_PL", -5.0f, 1.0f, 1.6f, StdCeilingY, mats.WallLit, refs.Walls);
                     AddPillar(parent, $"{id}_PR", 5.0f, 1.0f, 1.6f, StdCeilingY, mats.WallLit, refs.Walls);
-                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 6.2f, warmCol, 1.06f, 11.2f, mats, refs);
+                    AddSquareFixture(parent, $"{id}_L1", 0f, StdCeilingY, 6.2f, warmCol, 1.28f, 14.5f, mats, refs);
                     break;
 
                 case 10: // MC_10_ExitVestibule_N (real Old_white_wooden_door + ONE lone controllable 1.20x1.20m square light!)
-                    // Narrow concrete frame framing the exit doorway along z = -8.5
-                    AddStaticBox(parent, $"{id}_FrameL", new Vector3(-6.2f, 1.7f, -8.5f), new Vector3(11.0f, StdCeilingY, 0.55f), mats.Concrete, 3.0f, 3.4f, null, true);
-                    AddStaticBox(parent, $"{id}_FrameR", new Vector3(6.2f, 1.7f, -8.5f), new Vector3(11.0f, StdCeilingY, 0.55f), mats.Concrete, 3.0f, 3.4f, null, true);
-                    AddStaticBox(parent, $"{id}_Header", new Vector3(0f, 2.90f, -8.5f), new Vector3(1.60f, 1.0f, 0.55f), mats.Concrete, 3.0f, 3.4f, null, true);
+                    // Concrete frame framing the exit doorway along z = -8.5 up to 4.65m
+                    AddStaticBox(parent, $"{id}_FrameL", new Vector3(-6.2f, StdCeilingY * 0.5f, -8.5f), new Vector3(11.0f, StdCeilingY, 0.55f), mats.Concrete, 3.0f, StdCeilingY, null, true);
+                    AddStaticBox(parent, $"{id}_FrameR", new Vector3(6.2f, StdCeilingY * 0.5f, -8.5f), new Vector3(11.0f, StdCeilingY, 0.55f), mats.Concrete, 3.0f, StdCeilingY, null, true);
+                    float hdrH = StdCeilingY - 2.38f;
+                    AddStaticBox(parent, $"{id}_Header", new Vector3(0f, 2.38f + hdrH * 0.5f, -8.5f), new Vector3(1.60f, hdrH, 0.55f), mats.Concrete, 3.0f, StdCeilingY, null, true);
 
                     // Real Old_white_wooden_door leaf on hinge pivot
                     GameObject pivot = new GameObject("ExitDoorPivot");
@@ -478,7 +488,7 @@ namespace Backrooms.Editor
 
         private static void AddPillar(Transform parent, string name, float x, float z, float size, float height, Material mat, List<Renderer> track)
         {
-            AddStaticBox(parent, name, new Vector3(x, height * 0.5f, z), new Vector3(size, height, size), mat, 3.0f, 3.4f, track, true);
+            AddStaticBox(parent, name, new Vector3(x, height * 0.5f, z), new Vector3(size, height, size), mat, 3.0f, StdCeilingY, track, true);
         }
 
         private static Renderer AddSquareFixture(Transform parent, string name, float x, float ceilY, float z, Color color, float intensity, float range, ChunkMaterialSet mats, BuiltRefs refs)

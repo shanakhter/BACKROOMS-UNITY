@@ -645,7 +645,9 @@ namespace Backrooms.Runtime.Level0
             {
                 horrorDirector.ReportPlayerTorchState(_torch != null && _torch.IsOn);
                 float threat = horrorDirector.Threat01;
-                _vhs?.SetPanicLevel(threat * 0.65f);
+                // Deadzone keeps image clean with zero idle mid-screen VHS tracking band when no entity is close
+                float vhsPanic = Mathf.InverseLerp(0.32f, 1.0f, threat) * 0.65f;
+                _vhs?.SetPanicLevel(vhsPanic);
                 if (threat > 0.25f && !_panicActive)
                 {
                     _panicActive = true;

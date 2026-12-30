@@ -477,7 +477,7 @@ namespace Backrooms.Runtime.World
                 else if (((c.x + c.z) % 3 == 0) && c.archetypeIndex != 6 && _humSources.Count < 8)
                 {
                     // Place prime-length anti-looping 3D ballast hum beds with 10 Hz wall occlusion
-                    AttachBallastHumAudio(pos + new Vector3(0f, 3.1f, 0f), (c.x * 7 + c.z) % ballastHumClips.Length, audioListener);
+                    AttachBallastHumAudio(pos + new Vector3(0f, 4.35f, 0f), (c.x * 7 + c.z) % ballastHumClips.Length, audioListener);
                 }
             }
 
