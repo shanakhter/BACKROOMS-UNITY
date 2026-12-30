@@ -16,6 +16,7 @@ using Backrooms.Runtime.Platform;
 using Backrooms.Runtime.World;
 using Material = UnityEngine.Material;
 using SerializedObject = UnityEditor.SerializedObject;
+using Vector3 = UnityEngine.Vector3;
 
 namespace Backrooms.Editor
 {
