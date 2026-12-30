@@ -16,6 +16,7 @@ namespace Backrooms.Runtime.AI
     public sealed class UnlistedEntityAI : MonoBehaviour
     {
         public event Action OnPlayerCaught;
+        public event Action OnPlayerSpotted;
 
         [Header("Detection Tuning")]
         public float sightRangeNormal = 19f;
@@ -62,6 +63,7 @@ namespace Backrooms.Runtime.AI
         private float _idleTimer;
         private float _hesitationCd;
         private bool _catchFired;
+        private bool _wasVisible;
         private float _swayPhase;
 
         private void Awake()
@@ -153,6 +155,14 @@ namespace Backrooms.Runtime.AI
             if (_agent != null && _agent.isOnNavMesh)
                 _agent.isStopped = true;
             gameObject.SetActive(false);
+        }
+
+        public void ForceInvestigatePosition(Vector3 worldPos)
+        {
+            Blackboard.lastHeardSoundPos = worldPos;
+            Blackboard.lastHeardLoudness = 100f;
+            Blackboard.hasRecentlyHeardSound = true;
+            Blackboard.timeSinceLastHeard = 0f;
         }
 
         public void SetPlayerTorchActive(bool on)
@@ -266,6 +276,9 @@ namespace Backrooms.Runtime.AI
             }
 
             Blackboard.playerVisibleNow = visible;
+            if (visible && !_wasVisible)
+                OnPlayerSpotted?.Invoke();
+            _wasVisible = visible;
             if (visible)
             {
                 Blackboard.lastSeenPlayerPos = _playerTf.position;

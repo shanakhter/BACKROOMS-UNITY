@@ -43,6 +43,7 @@ namespace Backrooms.Runtime.AI
         public float SpeedMultiplier { get; private set; } = 1.0f;
         public float DetectionMultiplier { get; private set; } = 1.0f;
         public float Threat01 { get; private set; }
+        public float DepthSpeedBonus { get; private set; } = 1.0f;
         public bool IsActiveMode { get; private set; }
         public bool IsBlackoutMode { get; private set; }
 
@@ -124,6 +125,19 @@ namespace Backrooms.Runtime.AI
             if (!IsActiveMode || primaryEntity == null || !primaryEntity.gameObject.activeInHierarchy)
                 return;
             primaryEntity.SetPlayerTorchActive(torchOn);
+        }
+
+        public void SetDepthScaling(int depth)
+        {
+            DepthSpeedBonus = Mathf.Clamp(1.0f + (Mathf.Max(1, depth) - 1) * 0.06f, 1.0f, 1.55f);
+        }
+
+        public void AlertEntityToPosition(Vector3 worldPos)
+        {
+            if (!IsActiveMode || primaryEntity == null || !primaryEntity.gameObject.activeInHierarchy)
+                return;
+            primaryEntity.ForceInvestigatePosition(worldPos);
+            AddExternalStress(0.28f);
         }
 
         public void SetOutageActive(bool outage)
@@ -253,7 +267,7 @@ namespace Backrooms.Runtime.AI
             {
                 case TensionPhase.Calm:
                     _phaseTimer += dt;
-                    SpeedMultiplier = 0.96f * blackoutBoost;
+                    SpeedMultiplier = 0.96f * blackoutBoost * DepthSpeedBonus;
                     DetectionMultiplier = 0.90f;
                     if (_phaseTimer >= calmHoldSeconds)
                     {
@@ -264,7 +278,7 @@ namespace Backrooms.Runtime.AI
 
                 case TensionPhase.Escalating:
                     Stress01 = Mathf.Clamp01(Stress01 + stressGainPerSec * blackoutBoost * dt);
-                    SpeedMultiplier = Mathf.Lerp(1.0f, 1.28f, Stress01) * blackoutBoost;
+                    SpeedMultiplier = Mathf.Lerp(1.0f, 1.28f, Stress01) * blackoutBoost * DepthSpeedBonus;
                     DetectionMultiplier = Mathf.Lerp(1.0f, 1.35f, Stress01);
                     if (Stress01 >= 0.98f)
                     {
@@ -275,7 +289,7 @@ namespace Backrooms.Runtime.AI
 
                 case TensionPhase.Peak:
                     _phaseTimer += dt;
-                    SpeedMultiplier = 1.34f * blackoutBoost;
+                    SpeedMultiplier = 1.34f * blackoutBoost * DepthSpeedBonus;
                     DetectionMultiplier = 1.45f;
                     if (_phaseTimer >= peakHoldSeconds)
                     {
@@ -286,7 +300,7 @@ namespace Backrooms.Runtime.AI
 
                 case TensionPhase.Relief:
                     Stress01 = Mathf.Clamp01(Stress01 - stressFadePerSec * dt);
-                    SpeedMultiplier = Mathf.Lerp(0.88f, 1.05f, Stress01);
+                    SpeedMultiplier = Mathf.Lerp(0.88f, 1.05f, Stress01) * DepthSpeedBonus;
                     DetectionMultiplier = 0.85f;
                     if (Stress01 <= 0.12f)
                     {

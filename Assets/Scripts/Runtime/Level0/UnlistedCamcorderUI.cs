@@ -39,6 +39,7 @@ namespace Backrooms.Runtime.Level0
         public const string PrefsQualityKey = "Unlisted_Set_GFX";
         public const string PrefsBestEndlessKey = "Unlisted_Best_Endless_Sec";
         public const string PrefsBestBlackoutKey = "Unlisted_Best_Blackout_Sec";
+        public const string PrefsBestDepthKey = "Unlisted_Best_Depth";
 
         // Exact 1998 Hi8 Palette
         private static readonly Color ColPhosphor = new Color(0.902f, 0.890f, 0.839f, 1f); // #E6E3D6
@@ -61,6 +62,7 @@ namespace Backrooms.Runtime.Level0
         public event Action<float> OnFovChanged;
         public event Action<bool> OnDevOverlayChanged;
         public event Action OnTorchPressed;
+        public event Action OnExitDoorPressed;
 
         public UiMode Mode { get; private set; } = UiMode.MainMenu;
         public GamePlayMode ActivePlayMode { get; private set; } = GamePlayMode.Endless;
@@ -79,6 +81,10 @@ namespace Backrooms.Runtime.Level0
         public float RunElapsedSeconds;
         public float BestEndlessSeconds;
         public float BestBlackoutSeconds;
+        public int CurrentDepth = 1;
+        public int BestDepth = 1;
+        public bool ShowExitPrompt;
+        public int BlackoutWaveIndex; // 1..5
 
         // Stop screen state
         private bool _stopRecovered;
@@ -86,6 +92,11 @@ namespace Backrooms.Runtime.Level0
         private float _stopBestSeconds;
         private string _cachedStopTime = "REC 0:00:00";
         private string _cachedStopBest = "BEST 0:00:00";
+        private string _cachedStopDepth = "";
+
+        // Whiteout flash overlay (0.45s on exit transition)
+        private float _whiteoutAlpha;
+        private float _whiteoutFadeSpeed = 2.2f;
 
         // Cached HUD strings (updated only when integer second changes -> zero per-frame GC!)
         private int _lastRecSec = -1;
@@ -119,6 +130,7 @@ namespace Backrooms.Runtime.Level0
         private Rect _torchBtnRect;
         private Rect _crouchBtnRect;
         private Rect _sprintBtnRect;
+        private Rect _exitUseBtnRect;
 
         // Cached textures & GUIStyles (allocated once!)
         private bool _stylesReady;
@@ -153,7 +165,27 @@ namespace Backrooms.Runtime.Level0
             CurrentFov = Mathf.Clamp(PlayerPrefs.GetFloat(PrefsFovKey, 70f), 64f, 75f);
             BestEndlessSeconds = PlayerPrefs.GetFloat(PrefsBestEndlessKey, 0f);
             BestBlackoutSeconds = PlayerPrefs.GetFloat(PrefsBestBlackoutKey, 0f);
+            BestDepth = Mathf.Max(1, PlayerPrefs.GetInt(PrefsBestDepthKey, 1));
             _lastTouchTime = Time.unscaledTime;
+        }
+
+        public void TriggerWhiteoutFlash(float duration = 0.45f)
+        {
+            _whiteoutAlpha = 1f;
+            _whiteoutFadeSpeed = 1f / Mathf.Max(0.15f, duration);
+        }
+
+        public void SetModeBanner(GamePlayMode playMode, int depth, int blackoutWave)
+        {
+            ActivePlayMode = playMode;
+            CurrentDepth = Mathf.Max(1, depth);
+            BlackoutWaveIndex = blackoutWave;
+            if (playMode == GamePlayMode.Endless)
+                _cachedModeStamp = "DEPTH " + CurrentDepth.ToString("00");
+            else if (playMode == GamePlayMode.Blackout)
+                _cachedModeStamp = blackoutWave > 0 ? ("BLACKOUT W" + blackoutWave + "/5") : "BLACKOUT";
+            else
+                _cachedModeStamp = "EXPLORE · DEPTH " + CurrentDepth.ToString("00");
         }
 
         public void EnterPlaying(GamePlayMode playMode)
@@ -204,8 +236,15 @@ namespace Backrooms.Runtime.Level0
             }
 
             _stopBestSeconds = ActivePlayMode == GamePlayMode.Blackout ? BestBlackoutSeconds : BestEndlessSeconds;
+            if (CurrentDepth > BestDepth)
+            {
+                BestDepth = CurrentDepth;
+                PlayerPrefs.SetInt(PrefsBestDepthKey, BestDepth);
+                PlayerPrefs.Save();
+            }
             _cachedStopTime = "REC " + FormatTime(_stopFinalSeconds);
             _cachedStopBest = "BEST " + FormatTime(_stopBestSeconds);
+            _cachedStopDepth = ActivePlayMode == GamePlayMode.Endless ? ("DEPTH " + CurrentDepth.ToString("00") + "  ·  BEST " + BestDepth.ToString("00")) : "";
 
             _moveFingerId = -1;
             _lookFingerId = -1;
@@ -227,6 +266,7 @@ namespace Backrooms.Runtime.Level0
             if (Mode != UiMode.Playing) return true;
             if (_pauseBtnRect.Contains(guiPos)) return true;
             if (_torchBtnRect.Contains(guiPos) || _crouchBtnRect.Contains(guiPos) || _sprintBtnRect.Contains(guiPos)) return true;
+            if (ShowExitPrompt && _exitUseBtnRect.Contains(guiPos)) return true;
             return false;
         }
 
@@ -236,6 +276,8 @@ namespace Backrooms.Runtime.Level0
             {
                 RunElapsedSeconds += rawUnscaledDt;
             }
+            if (_whiteoutAlpha > 0f)
+                _whiteoutAlpha = Mathf.Max(0f, _whiteoutAlpha - rawUnscaledDt * _whiteoutFadeSpeed);
 
             float idle = Time.unscaledTime - _lastTouchTime;
             float targetAlpha = idle > 3.5f ? 0.10f : 0.30f;
@@ -300,6 +342,11 @@ namespace Backrooms.Runtime.Level0
                         continue;
                     }
 
+                    if (ShowExitPrompt && _exitUseBtnRect.Contains(guiPos))
+                    {
+                        OnExitDoorPressed?.Invoke();
+                        continue;
+                    }
                     if (t.position.x < halfW && _moveFingerId == -1)
                     {
                         _moveFingerId = t.fingerId;
@@ -390,6 +437,7 @@ namespace Backrooms.Runtime.Level0
             _torchBtnRect = new Rect(_safeRight - bw, _safeBottom - bh * 2f - gap, bw, bh);
             _crouchBtnRect = new Rect(_safeRight - bw * 2f - gap, _safeBottom - bh, bw, bh);
             _sprintBtnRect = new Rect(_safeRight - bw, _safeBottom - bh, bw, bh);
+            _exitUseBtnRect = new Rect(w * 0.5f - bw * 0.72f, h * 0.62f, bw * 1.44f, bh);
         }
 
         public void Render()
@@ -420,6 +468,14 @@ namespace Backrooms.Runtime.Level0
                 case UiMode.StopScreen:
                     DrawStopScreen();
                     break;
+            }
+
+            if (_whiteoutAlpha > 0.005f)
+            {
+                Color prev = GUI.color;
+                GUI.color = new Color(1f, 0.99f, 0.95f, _whiteoutAlpha);
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texWhite);
+                GUI.color = prev;
             }
         }
 
@@ -696,6 +752,12 @@ namespace Backrooms.Runtime.Level0
             GUI.Box(_sprintBtnRect, "SPRINT", _sprintActive ? _touchBtnActiveStyle : _touchBtnStyle);
             GUI.color = prev;
 
+            if (ShowExitPrompt)
+            {
+                if (GUI.Button(_exitUseBtnRect, "OPEN EXIT", _menuBtnActiveStyle))
+                    OnExitDoorPressed?.Invoke();
+            }
+
             if (_moveFingerId != -1)
             {
                 float ring = 96f * _uiScale;
@@ -764,7 +826,12 @@ namespace Backrooms.Runtime.Level0
             DrawShadowedLabel(new Rect(x, y, colW, 30f * _uiScale), _cachedStopTime, _hudTextStyle, ColPhosphor);
             y += 32f * _uiScale;
             DrawShadowedLabel(new Rect(x, y, colW, 30f * _uiScale), _cachedStopBest, _subHeaderStyle, ColDimWhite);
-            y += 62f * _uiScale;
+            if (!string.IsNullOrEmpty(_cachedStopDepth))
+            {
+                y += 28f * _uiScale;
+                DrawShadowedLabel(new Rect(x, y, colW + 120f, 28f * _uiScale), _cachedStopDepth, _subHeaderStyle, ColPhosphor);
+            }
+            y += 58f * _uiScale;
 
             if (GUI.Button(new Rect(x, y, colW * 0.72f, bh), "RETRY", _menuBtnActiveStyle))
                 OnRestartRequested?.Invoke();
