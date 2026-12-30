@@ -30,11 +30,6 @@ namespace Backrooms.Runtime.World.A24
         public Material doorWoodMat;
         public Material diffuserLitMat;
         public Material diffuserDarkMat;
-        public Material sofaFabricMat;
-        public Material darkWoodMat;
-        public Material agedMetalMat;
-        public Material lampShadeMat;
-        public Material wetSignMat;
 
         [Header("3D Audio Assets")]
         public AudioClip[] ballastHumClips;
@@ -87,12 +82,7 @@ namespace Backrooms.Runtime.World.A24
                 ConcreteMat = concreteMat,
                 DoorWoodMat = doorWoodMat,
                 DiffuserLitMat = diffuserLitMat,
-                DiffuserDarkMat = diffuserDarkMat,
-                SofaFabricMat = sofaFabricMat,
-                DarkWoodMat = darkWoodMat,
-                AgedMetalMat = agedMetalMat,
-                LampShadeMat = lampShadeMat,
-                WetSignMat = wetSignMat
+                DiffuserDarkMat = diffuserDarkMat
             };
         }
 
@@ -114,7 +104,7 @@ namespace Backrooms.Runtime.World.A24
             // Bind shader globals once
             Shader.SetGlobalTexture(IdLightMap, _lightmapTex);
             Shader.SetGlobalVector(IdMapBounds, new Vector4(-A24WorldPlan.HalfWorld, -A24WorldPlan.HalfWorld, 1f / A24WorldPlan.WorldSize, 1f / A24WorldPlan.WorldSize));
-            Shader.SetGlobalFloat(IdLightScale, 1.18f);
+            Shader.SetGlobalFloat(IdLightScale, 0.90f);
 
             // 3) Build single continuous merged mesh + physics colliders (~10 draw calls total!)
             sw.Restart();
@@ -146,11 +136,10 @@ namespace Backrooms.Runtime.World.A24
             SetupAudio(audioListener);
 
             swTotal.Stop();
-            Debug.Log($"[T-109][A24World] seed={mapSeed} depth={depth} | total={swTotal.Elapsed.TotalMilliseconds:F1}ms (plan={genMs:F1}, lm={lightMs:F1}, mesh={meshMs:F1}, nav={navMs:F1}) | " +
+            Debug.Log($"[T-109b][A24World] seed={mapSeed} depth={depth} | total={swTotal.Elapsed.TotalMilliseconds:F1}ms (plan={genMs:F1}, lm={lightMs:F1}, mesh={meshMs:F1}, nav={navMs:F1}) | " +
                       $"open={ActivePlan.openCellCount} reach={ActivePlan.reachableCellCount}/{ActivePlan.openCellCount} leaks={ActivePlan.perimeterLeakCount} | " +
-                      $"rooms={ActivePlan.roomCount} baffles={ActivePlan.interiorBaffles.Count} angled={ActivePlan.angledWallCount} pillars={ActivePlan.pillars.Count} " +
-                      $"props={ActivePlan.props.Count} (clipped={ActivePlan.clippedPropCount}) lights={ActivePlan.lights.Count} | " +
-                      $"batches={_built.DrawBatches} tris={_built.TotalTriangles} navTris={navTris} | exitDist={ActivePlan.exitDirectDistance:F1}m | " +
+                      $"rooms={ActivePlan.roomCount} (big={ActivePlan.bigRoomCount}, tight={ActivePlan.tightCorridorCount}) dividers={ActivePlan.interiorBaffles.Count} pillars={ActivePlan.pillars.Count} " +
+                      $"lights={ActivePlan.lights.Count} | batches={_built.DrawBatches} tris={_built.TotalTriangles} navTris={navTris} | exitDist={ActivePlan.exitDirectDistance:F1}m | " +
                       $"lmAvg={lmStats.avgOpenLuminance:F3} lmMax={lmStats.maxLuminance:F3} darkTexels={lmStats.nearBlackOpenTexels}/{lmStats.totalOpenTexels}");
         }
 

@@ -32,9 +32,9 @@ namespace Backrooms.Runtime.AI
         public float peakHoldSeconds = 14f;
         public float stressGainPerSec = 0.022f;
         public float stressFadePerSec = 0.032f;
-        public float minPatrolRadius = 20f;
-        public float maxPatrolRadius = 42f;
-        public float minRelocateDistance = 18f;
+        public float minPatrolRadius = 22f;
+        public float maxPatrolRadius = 46f;
+        public float minRelocateDistance = 26f;
 
         [Header("Live Readouts")]
         public TensionPhase Phase { get; private set; } = TensionPhase.Calm;

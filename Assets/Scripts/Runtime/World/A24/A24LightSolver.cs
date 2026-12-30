@@ -60,11 +60,11 @@ namespace Backrooms.Runtime.World.A24
                 }
             }
 
-            // 2) Rasterize interior baffles, angled glitch walls, and pillars for realistic crisp shadows!
+            // 2) Rasterize orthogonal interior dividers and pillars for crisp natural shadows
             for (int i = 0; i < plan.interiorBaffles.Count; i++)
                 RasterizeOrientedBox(plan.interiorBaffles[i].center, plan.interiorBaffles[i].length, plan.interiorBaffles[i].thickness, plan.interiorBaffles[i].yawDeg);
             for (int i = 0; i < plan.pillars.Count; i++)
-                RasterizeOrientedBox(plan.pillars[i].center, plan.pillars[i].sizeX, plan.pillars[i].sizeZ, plan.pillars[i].yawDeg);
+                RasterizeOrientedBox(plan.pillars[i].center, plan.pillars[i].sizeX, plan.pillars[i].sizeZ, 0f);
 
             // 3) Direct raymarched illumination from every active 1.20x1.20m ceiling panel
             for (int i = 0; i < plan.lights.Count; i++)
@@ -101,9 +101,9 @@ namespace Backrooms.Runtime.World.A24
                         float dist = Mathf.Sqrt(dSq);
                         if (!HasLineOfSight(ltx, ltz, tx, tz)) continue;
 
-                        // Smooth inverse-square fluorescent drop-off matching Liminality's real mood
+                        // Smooth Liminality fluorescent falloff (rich warm yellow without clipping white!)
                         float edge = Mathf.Clamp01(1.0f - dist / lt.range);
-                        float atten = (edge * edge) * (1.28f / (1.0f + dSq * 0.088f));
+                        float atten = (edge * edge) * (0.98f / (1.0f + dSq * 0.115f));
                         float power = lt.intensity * atten;
                         _r[ti] += lt.color.r * power;
                         _g[ti] += lt.color.g * power;

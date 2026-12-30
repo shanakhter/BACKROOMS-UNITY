@@ -23,13 +23,13 @@ namespace Backrooms.Runtime.AI
         public float sightRangeTorchOn = 27f;
         public float closeSenseRange = 3.2f;
         public float fieldOfViewDeg = 128f;
-        public float catchRange = 1.45f;
+        public float catchRange = 1.35f;
         public float sightCheckInterval = 0.20f;
 
         [Header("Movement Speeds (m/s)")]
         public float patrolSpeed = 1.85f;
-        public float searchSpeed = 2.65f;
-        public float chaseSpeed = 4.15f;
+        public float searchSpeed = 2.50f;
+        public float chaseSpeed = 3.55f; // Slower than player sprint (4.8m/s) so escaping feels fair!
         public float turnSpeed = 5.0f;
 
         [Header("Search & Stalk Timers")]
@@ -50,6 +50,7 @@ namespace Backrooms.Runtime.AI
         public Transform legRPivot;
         public Transform armLPivot;
         public Transform armRPivot;
+        public bool isFullModelGlb;
 
         public AiBlackboard Blackboard { get; } = new AiBlackboard();
 
@@ -70,6 +71,14 @@ namespace Backrooms.Runtime.AI
         private bool _catchFired;
         private bool _wasVisible;
         private float _swayPhase;
+        private float _activeGraceTimer;
+
+        private Quaternion _headRestRot = Quaternion.identity;
+        private Quaternion _torsoRestRot = Quaternion.identity;
+        private Quaternion _legLRestRot = Quaternion.identity;
+        private Quaternion _legRRestRot = Quaternion.identity;
+        private Quaternion _armLRestRot = Quaternion.identity;
+        private Quaternion _armRRestRot = Quaternion.identity;
 
         private void Awake()
         {
@@ -79,6 +88,14 @@ namespace Backrooms.Runtime.AI
             _agent.updatePosition = true;
             _agent.updateRotation = false;
             _agent.stoppingDistance = 0.6f;
+
+            if (headPivot != null) _headRestRot = headPivot.localRotation;
+            if (torsoPivot != null) _torsoRestRot = torsoPivot.localRotation;
+            if (legLPivot != null) _legLRestRot = legLPivot.localRotation;
+            if (legRPivot != null) _legRRestRot = legRPivot.localRotation;
+            if (armLPivot != null) _armLRestRot = armLPivot.localRotation;
+            if (armRPivot != null) _armRRestRot = armRPivot.localRotation;
+
             BuildTree();
         }
 
@@ -127,6 +144,7 @@ namespace Backrooms.Runtime.AI
             _idleTimer = 0f;
             _repathTimer = 0f;
             _hesitationCd = 0f;
+            _activeGraceTimer = 4.0f; // Fair spawn grace so player never gets instant-killed!
             gameObject.SetActive(true);
 
             if (_agent != null)
@@ -234,6 +252,7 @@ namespace Backrooms.Runtime.AI
 
             Blackboard.timeSinceLastSeen += dt;
             Blackboard.timeSinceLastHeard += dt;
+            if (_activeGraceTimer > 0f) _activeGraceTimer -= dt;
             if (_hesitationCd > 0f) _hesitationCd = Mathf.Max(0f, _hesitationCd - dt);
             if (_repathTimer > 0f) _repathTimer -= dt;
 
@@ -310,9 +329,18 @@ namespace Backrooms.Runtime.AI
 
         private BTStatus CheckCanCatchPlayer(AiBlackboard bb, float dt)
         {
-            if (bb.distanceToPlayer <= catchRange && bb.playerVisibleNow)
-                return BTStatus.Success;
-            return BTStatus.Failure;
+            if (_activeGraceTimer > 0f) return BTStatus.Failure;
+            if (bb.distanceToPlayer > catchRange || !bb.playerVisibleNow || _playerTf == null)
+                return BTStatus.Failure;
+
+            // Extra torso-to-torso linecast prevents unfair kills through walls/pillars!
+            Vector3 myChest = transform.position + Vector3.up * 1.25f;
+            Vector3 playerChest = _playerTf.position + Vector3.up * 0.6f;
+            if (Physics.Linecast(myChest, playerChest, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) &&
+                hit.transform != _playerTf && !hit.transform.IsChildOf(_playerTf))
+                return BTStatus.Failure;
+
+            return BTStatus.Success;
         }
 
         private BTStatus DoCatchPlayer(AiBlackboard bb, float dt)
@@ -448,33 +476,42 @@ namespace Backrooms.Runtime.AI
 
             if (torsoPivot != null)
             {
-                // Uncanny crooked stop-motion lean + jerky breathing twitch
-                float leanFwd = Blackboard.playerVisibleNow ? 18f : 11f;
-                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * 4.5f);
-                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (Blackboard.playerShiningTorchOnMe ? 7f : 4.5f);
-                torsoPivot.localRotation = Quaternion.Euler(leanFwd + lunge, 0f, tilt);
+                // Uncanny crooked stop-motion lean + jerky breathing twitch (additive over bone rest pose!)
+                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 10f : 4f) : (Blackboard.playerVisibleNow ? 18f : 11f);
+                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * (isFullModelGlb ? 5.5f : 4.5f));
+                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (Blackboard.playerShiningTorchOnMe ? 9f : 5.5f);
+                torsoPivot.localRotation = _torsoRestRot * Quaternion.Euler(leanFwd + lunge, 0f, tilt);
             }
 
             if (legLPivot != null && legRPivot != null)
             {
-                float stride = speedRatio * 24f;
-                legLPivot.localRotation = Quaternion.Euler(Mathf.Sin(_swayPhase) * stride, 0f, -4f);
-                legRPivot.localRotation = Quaternion.Euler(-Mathf.Sin(_swayPhase) * stride * 0.85f, 0f, 5f);
+                float stride = speedRatio * (isFullModelGlb ? 18f : 24f);
+                legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * stride, 0f, isFullModelGlb ? 0f : -4f);
+                legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * stride * 0.85f, 0f, isFullModelGlb ? 0f : 5f);
             }
 
             if (armLPivot != null && armRPivot != null)
             {
-                float swing = speedRatio * 18f + (Blackboard.playerVisibleNow ? 14f : 0f);
-                armLPivot.localRotation = Quaternion.Euler(-16f - Mathf.Sin(_swayPhase) * swing, 0f, 8f + Mathf.Cos(_swayPhase * 1.7f) * 5f);
-                armRPivot.localRotation = Quaternion.Euler(-10f + Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -9f - Mathf.Cos(_swayPhase * 1.3f) * 6f);
+                float swing = speedRatio * (isFullModelGlb ? 14f : 18f) + (Blackboard.playerVisibleNow ? 12f : 0f);
+                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * swing, 0f, Mathf.Cos(_swayPhase * 1.7f) * 6f);
+                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -Mathf.Cos(_swayPhase * 1.3f) * 6f);
             }
 
             if (headPivot != null)
             {
-                float twitch = Blackboard.playerShiningTorchOnMe
-                    ? Mathf.Sin(_swayPhase * 6.5f) * 14f
-                    : Mathf.Sin(_swayPhase * 1.3f) * (Blackboard.playerVisibleNow ? 9f : 5f);
-                headPivot.localRotation = Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 4.5f, twitch * 0.6f, twitch);
+                if (isFullModelGlb)
+                {
+                    float sway = Mathf.Sin(_swayPhase * 0.95f) * (Blackboard.playerVisibleNow ? 6.5f : 3.0f);
+                    float twitch = Blackboard.playerShiningTorchOnMe ? Mathf.Sin(_swayPhase * 7.0f) * 10f : 0f;
+                    headPivot.localRotation = _headRestRot * Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 3.0f, sway, twitch + Mathf.Cos(_swayPhase * 1.1f) * 2.5f);
+                }
+                else
+                {
+                    float twitch = Blackboard.playerShiningTorchOnMe
+                        ? Mathf.Sin(_swayPhase * 6.5f) * 14f
+                        : Mathf.Sin(_swayPhase * 1.3f) * (Blackboard.playerVisibleNow ? 9f : 5f);
+                    headPivot.localRotation = _headRestRot * Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 4.5f, twitch * 0.6f, twitch);
+                }
             }
         }
     }

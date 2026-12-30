@@ -88,11 +88,6 @@ namespace Backrooms.Editor
                 gen.doorWoodMat = a24Mats.DoorWoodMat;
                 gen.diffuserLitMat = a24Mats.DiffuserLitMat;
                 gen.diffuserDarkMat = a24Mats.DiffuserDarkMat;
-                gen.sofaFabricMat = a24Mats.SofaFabricMat;
-                gen.darkWoodMat = a24Mats.DarkWoodMat;
-                gen.agedMetalMat = a24Mats.AgedMetalMat;
-                gen.lampShadeMat = a24Mats.LampShadeMat;
-                gen.wetSignMat = a24Mats.WetSignMat;
                 gen.ballastHumClips = LoadOptionalAudioArray("Assets/Resources/Audio/Ambience/BallastHum");
                 gen.exitDraftClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/ExitDraft.ogg");
                 gen.relayClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/RelayClick.ogg");
@@ -181,13 +176,7 @@ namespace Backrooms.Editor
                 ConcreteMat = MakeWorldMat("M_A24_Concrete", worldSh, concTex, null, new Color(0.84f, 0.84f, 0.82f), 0.10f, 0f, 1.0f, 0.0f),
                 DoorWoodMat = MakeWorldMat("M_A24_Door", worldSh, doorTex, doorNm, new Color(0.92f, 0.90f, 0.86f), 0.18f, 0.38f, 1.0f, 0.0f),
                 DiffuserLitMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Lit.mat", unlit, new Color(0.985f, 0.960f, 0.865f, 1f)),
-                DiffuserDarkMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Dark.mat", unlit, new Color(0.08f, 0.08f, 0.07f, 1f)),
-                // Still Life retro furniture materials tinted directly over real Liminality surface grain!
-                SofaFabricMat = MakeWorldMat("M_A24_Sofa", worldSh, carpetTex, carpetNm, new Color(0.46f, 0.48f, 0.38f), 0.06f, 0.25f, 1.0f, 0.0f),
-                DarkWoodMat = MakeWorldMat("M_A24_Wood", worldSh, doorTex, doorNm, new Color(0.42f, 0.30f, 0.20f), 0.18f, 0.20f, 1.0f, 0.0f),
-                AgedMetalMat = MakeWorldMat("M_A24_Metal", worldSh, concTex, null, new Color(0.45f, 0.46f, 0.44f), 0.35f, 0f, 1.0f, 0.0f),
-                LampShadeMat = MakeWorldMat("M_A24_LampShade", worldSh, concTex, null, new Color(0.88f, 0.82f, 0.68f), 0.06f, 0f, 0.0f, 0.10f),
-                WetSignMat = MakeWorldMat("M_A24_WetSign", worldSh, concTex, null, new Color(0.82f, 0.70f, 0.18f), 0.22f, 0f, 0.0f, 0.0f)
+                DiffuserDarkMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Dark.mat", unlit, new Color(0.08f, 0.08f, 0.07f, 1f))
             };
             AssetDatabase.SaveAssets();
             return s;
@@ -266,26 +255,79 @@ namespace Backrooms.Editor
 
             UnlistedEntityAI ai = entity.AddComponent<UnlistedEntityAI>();
 
-            // Auto-hook Speed12 CC-BY Bacteria.glb if Shan dropped it in Assets/Resources/Models/Entity/Bacteria.glb!
+            // Auto-hook Bacteria.glb safely: convert glTF materials to double-sided URP Simple Lit so Android
+            // NEVER strips or hides the monster, and ground strictly to 2.55m using real mesh vertex bounds!
             GameObject glbPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BacteriaGlbPath);
             if (glbPrefab != null)
             {
                 GameObject model = (GameObject)PrefabUtility.InstantiatePrefab(glbPrefab, entity.transform);
                 model.name = "Bacteria_GLB_Model";
-                NormalizeModelHeightGrounded(model, 2.55f);
-                foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
+                int totalTris = 0;
+                int matCount = 0;
+                bool hasTex = false;
+                Renderer[] rends = model.GetComponentsInChildren<Renderer>(true);
+                for (int ri = 0; ri < rends.Length; ri++)
                 {
+                    Renderer r = rends[ri];
                     r.shadowCastingMode = ShadowCastingMode.Off;
                     r.receiveShadows = false;
+                    r.forceRenderingOff = false;
+                    if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
+                    {
+                        // CRITICAL: stops Unity frustum-culling off-center Sketchfab rigged bones!
+                        smr.updateWhenOffscreen = true;
+                        totalTris += smr.sharedMesh.triangles.Length / 3;
+                    }
+                    else if (r.GetComponent<MeshFilter>()?.sharedMesh != null)
+                    {
+                        totalTris += r.GetComponent<MeshFilter>().sharedMesh.triangles.Length / 3;
+                    }
+
+                    Material[] srcMats = r.sharedMaterials;
+                    Material[] outMats = new Material[srcMats.Length];
+                    for (int mi = 0; mi < srcMats.Length; mi++)
+                    {
+                        Material src = srcMats[mi];
+                        Texture baseTex = null;
+                        if (src != null)
+                        {
+                            if (src.HasProperty("baseColorTexture")) baseTex = src.GetTexture("baseColorTexture");
+                            if (baseTex == null && src.HasProperty("_BaseMap")) baseTex = src.GetTexture("_BaseMap");
+                            if (baseTex == null && src.HasProperty("_MainTex")) baseTex = src.GetTexture("_MainTex");
+                        }
+                        if (baseTex != null) hasTex = true;
+
+                        string safeMatPath = $"Assets/LiminalityPort/Materials/M_Bacteria_Mat_{ri}_{mi}.mat";
+                        Material m = AssetDatabase.LoadAssetAtPath<Material>(safeMatPath);
+                        if (m == null) m = new Material(simpleLit);
+                        else m.shader = simpleLit;
+                        // Dark matte charcoal (not invisible 0,0,0!) so silhouette catches flashlight & lit halls clearly!
+                        m.SetColor("_BaseColor", baseTex != null ? Color.white : new Color(0.11f, 0.10f, 0.09f, 1f));
+                        if (baseTex != null) m.SetTexture("_BaseMap", baseTex);
+                        m.SetFloat("_Smoothness", 0.22f);
+                        m.SetFloat("_Cull", 0f); // Double-sided!
+                        SaveMat(m, safeMatPath);
+                        outMats[mi] = m;
+                        matCount++;
+                    }
+                    r.sharedMaterials = outMats;
                 }
-                ai.headPivot = model.transform;
+
+                Vector3 normSize = NormalizeModelHeightGrounded(model, 2.55f);
+                // Hook real 47-joint Blender rig bones additively (skipping mesh-wrapper nodes like Head_47!)
+                ai.torsoPivot = FindBoneByContains(model.transform, "chest") ?? FindBoneByContains(model.transform, "hip");
+                ai.headPivot = FindBoneByContains(model.transform, "head") ?? FindBoneByContains(model.transform, "neck") ?? model.transform;
+                ai.armLPivot = FindBoneByContains(model.transform, "shoulder l");
+                ai.armRPivot = FindBoneByContains(model.transform, "shoulder r");
+                ai.isFullModelGlb = true;
                 usingRealGlb = true;
-                Debug.Log("[T-109][Entity] Hooked real Bacteria.glb (CC-BY Speed12) normalized to 2.55m grounded at y=0!");
+                Debug.Log($"[T-109b][Entity] Hooked Bacteria.glb -> renderers={rends.Length} tris={totalTris} mats={matCount} hasTex={hasTex} normSize={normSize} torso={(ai.torsoPivot != null ? ai.torsoPivot.name : "null")} head={(ai.headPivot != null ? ai.headPivot.name : "null")} armL={(ai.armLPivot != null ? ai.armLPivot.name : "null")} armR={(ai.armRPivot != null ? ai.armRPivot.name : "null")}");
             }
             else
             {
-                // Tall 2.65m gaunt asymmetrical wire-tendril horror rig (replaces cute bowling-pin pawn!)
+                // Thick unmistakable 2.65m tall wire-tendril monster fallback (visible even in dim hallways!)
                 BuildWireTendrilRig(entity.transform, wireMat, ai);
+                ai.isFullModelGlb = false;
             }
 
             director.primaryEntity = ai;
@@ -293,64 +335,95 @@ namespace Backrooms.Editor
             return director;
         }
 
-        private static void NormalizeModelHeightGrounded(GameObject model, float targetHeight)
+        private static Vector3 NormalizeModelHeightGrounded(GameObject model, float targetHeight)
         {
             model.transform.localPosition = Vector3.zero;
             model.transform.localRotation = Quaternion.identity;
             model.transform.localScale = Vector3.one;
-            Renderer[] rends = model.GetComponentsInChildren<Renderer>(true);
-            if (rends == null || rends.Length == 0) return;
 
-            Bounds b = rends[0].bounds;
-            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
-            float h = Mathf.Max(0.05f, b.size.y);
+            // Compute exact local bounds directly from Mesh/SkinnedMesh vertices (immune to empty armature/camera offsets!)
+            bool hasBounds = false;
+            Bounds combined = default;
+            Matrix4x4 invRoot = model.transform.worldToLocalMatrix;
+
+            foreach (MeshFilter mf in model.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null) continue;
+                EncapsulateTransformedBounds(ref combined, ref hasBounds, mf.sharedMesh.bounds, invRoot * mf.transform.localToWorldMatrix);
+            }
+            foreach (SkinnedMeshRenderer smr in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr.sharedMesh == null) continue;
+                EncapsulateTransformedBounds(ref combined, ref hasBounds, smr.sharedMesh.bounds, invRoot * smr.transform.localToWorldMatrix);
+            }
+
+            if (!hasBounds) return Vector3.zero;
+
+            float h = Mathf.Clamp(combined.size.y, 0.05f, 200f);
             float s = targetHeight / h;
             model.transform.localScale = Vector3.one * s;
+            Vector3 shift = new Vector3(-combined.center.x * s, -combined.min.y * s, -combined.center.z * s);
+            model.transform.localPosition = shift;
+            return combined.size * s;
+        }
 
-            b = rends[0].bounds;
-            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
-            model.transform.localPosition += new Vector3(0f, -b.min.y, 0f);
+        private static Transform FindBoneByContains(Transform root, string needle)
+        {
+            string low = needle.ToLowerInvariant();
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == root) continue;
+                if (t.GetComponentsInChildren<Renderer>(true).Length > 0) continue; // skip mesh wrappers like Head_47 / Body_46
+                if (t.name.ToLowerInvariant().Contains(low)) return t;
+            }
+            return null;
+        }
+
+        private static void EncapsulateTransformedBounds(ref Bounds combined, ref bool hasBounds, Bounds localB, Matrix4x4 m)
+        {
+            Vector3 c = localB.center;
+            Vector3 e = localB.extents;
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sy = -1; sy <= 1; sy += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        Vector3 pt = m.MultiplyPoint3x4(c + new Vector3(e.x * sx, e.y * sy, e.z * sz));
+                        if (!hasBounds) { combined = new Bounds(pt, Vector3.zero); hasBounds = true; }
+                        else combined.Encapsulate(pt);
+                    }
         }
 
         private static void BuildWireTendrilRig(Transform root, Material mat, UnlistedEntityAI ai)
         {
-            // Bowed spindly legs anchored strictly at y = 0 -> hip y = 1.24m
-            Transform legL = MakePivot("LegLPivot", root, new Vector3(-0.16f, 1.24f, 0f));
-            AddStrut(legL, "ThighL", new Vector3(-0.04f, -0.32f, 0.05f), new Vector3(-14f, 0f, 6f), new Vector3(0.055f, 0.36f, 0.055f), mat);
-            AddStrut(legL, "ShinL", new Vector3(-0.06f, -0.92f, -0.02f), new Vector3(12f, 0f, -4f), new Vector3(0.042f, 0.38f, 0.042f), mat);
+            // Bowed unmistakably visible dark limbs anchored strictly at y = 0 -> 2.65m tall!
+            Transform legL = MakePivot("LegLPivot", root, new Vector3(-0.20f, 1.26f, 0f));
+            AddStrut(legL, "ThighL", new Vector3(-0.04f, -0.32f, 0.05f), new Vector3(-14f, 0f, 6f), new Vector3(0.11f, 0.40f, 0.11f), mat);
+            AddStrut(legL, "ShinL", new Vector3(-0.06f, -0.94f, -0.02f), new Vector3(12f, 0f, -4f), new Vector3(0.085f, 0.40f, 0.085f), mat);
 
-            Transform legR = MakePivot("LegRPivot", root, new Vector3(0.16f, 1.24f, 0f));
-            AddStrut(legR, "ThighR", new Vector3(0.05f, -0.30f, -0.04f), new Vector3(10f, 0f, -8f), new Vector3(0.055f, 0.36f, 0.055f), mat);
-            AddStrut(legR, "ShinR", new Vector3(0.07f, -0.92f, 0.03f), new Vector3(-10f, 0f, 5f), new Vector3(0.042f, 0.38f, 0.042f), mat);
+            Transform legR = MakePivot("LegRPivot", root, new Vector3(0.20f, 1.26f, 0f));
+            AddStrut(legR, "ThighR", new Vector3(0.05f, -0.30f, -0.04f), new Vector3(10f, 0f, -8f), new Vector3(0.11f, 0.40f, 0.11f), mat);
+            AddStrut(legR, "ShinR", new Vector3(0.07f, -0.94f, 0.03f), new Vector3(-10f, 0f, 5f), new Vector3(0.085f, 0.40f, 0.085f), mat);
 
-            // Crooked twisted ribcage torso (1.24m -> 2.25m)
-            Transform torso = MakePivot("TorsoPivot", root, new Vector3(0f, 1.24f, 0f));
-            AddStrut(torso, "SpineA", new Vector3(0f, 0.28f, 0.03f), new Vector3(14f, 0f, -6f), new Vector3(0.06f, 0.32f, 0.05f), mat);
-            AddStrut(torso, "SpineB", new Vector3(0.04f, 0.72f, 0.09f), new Vector3(22f, 0f, 8f), new Vector3(0.055f, 0.30f, 0.05f), mat);
-            // Asymmetric wire rib hoops / tendrils jutting eerily outward
-            AddStrut(torso, "RibL1", new Vector3(-0.18f, 0.56f, 0.04f), new Vector3(0f, 18f, 74f), new Vector3(0.032f, 0.24f, 0.032f), mat);
-            AddStrut(torso, "RibR1", new Vector3(0.20f, 0.62f, 0.06f), new Vector3(12f, -20f, -70f), new Vector3(0.032f, 0.26f, 0.032f), mat);
-            AddStrut(torso, "RibL2", new Vector3(-0.14f, 0.42f, 0.0f), new Vector3(-10f, 10f, 80f), new Vector3(0.028f, 0.20f, 0.028f), mat);
-            AddStrut(torso, "RibR2", new Vector3(0.16f, 0.46f, 0.02f), new Vector3(6f, -15f, -78f), new Vector3(0.028f, 0.21f, 0.028f), mat);
-            AddStrut(torso, "ShoulderBar", new Vector3(0.02f, 0.86f, 0.08f), new Vector3(0f, 0f, 82f), new Vector3(0.045f, 0.36f, 0.045f), mat);
+            Transform torso = MakePivot("TorsoPivot", root, new Vector3(0f, 1.26f, 0f));
+            AddStrut(torso, "SpineA", new Vector3(0f, 0.30f, 0.03f), new Vector3(14f, 0f, -6f), new Vector3(0.14f, 0.36f, 0.12f), mat);
+            AddStrut(torso, "SpineB", new Vector3(0.04f, 0.72f, 0.09f), new Vector3(22f, 0f, 8f), new Vector3(0.13f, 0.34f, 0.11f), mat);
+            AddStrut(torso, "RibL1", new Vector3(-0.22f, 0.56f, 0.04f), new Vector3(0f, 18f, 74f), new Vector3(0.07f, 0.28f, 0.07f), mat);
+            AddStrut(torso, "RibR1", new Vector3(0.24f, 0.62f, 0.06f), new Vector3(12f, -20f, -70f), new Vector3(0.07f, 0.30f, 0.07f), mat);
+            AddStrut(torso, "ShoulderBar", new Vector3(0.02f, 0.86f, 0.08f), new Vector3(0f, 0f, 82f), new Vector3(0.10f, 0.42f, 0.10f), mat);
 
-            // Long dragging asymmetric arms nearly sweeping the carpet!
-            Transform armL = MakePivot("ArmLPivot", torso, new Vector3(-0.32f, 0.84f, 0.06f));
-            AddStrut(armL, "UpperArmL", new Vector3(-0.08f, -0.34f, 0.05f), new Vector3(-16f, 0f, 12f), new Vector3(0.038f, 0.38f, 0.038f), mat);
-            AddStrut(armL, "ForeArmL", new Vector3(-0.14f, -0.88f, 0.14f), new Vector3(-22f, 0f, 4f), new Vector3(0.028f, 0.44f, 0.028f), mat);
-            AddStrut(armL, "ClawL", new Vector3(-0.15f, -1.24f, 0.22f), new Vector3(-34f, 10f, -8f), new Vector3(0.022f, 0.18f, 0.022f), mat);
+            Transform armL = MakePivot("ArmLPivot", torso, new Vector3(-0.36f, 0.84f, 0.06f));
+            AddStrut(armL, "UpperArmL", new Vector3(-0.08f, -0.36f, 0.05f), new Vector3(-16f, 0f, 12f), new Vector3(0.085f, 0.40f, 0.085f), mat);
+            AddStrut(armL, "ForeArmL", new Vector3(-0.14f, -0.90f, 0.14f), new Vector3(-22f, 0f, 4f), new Vector3(0.068f, 0.46f, 0.068f), mat);
 
-            Transform armR = MakePivot("ArmRPivot", torso, new Vector3(0.34f, 0.82f, 0.08f));
-            AddStrut(armR, "UpperArmR", new Vector3(0.09f, -0.36f, 0.02f), new Vector3(-8f, 0f, -16f), new Vector3(0.038f, 0.40f, 0.038f), mat);
-            AddStrut(armR, "ForeArmR", new Vector3(0.15f, -0.92f, 0.12f), new Vector3(-26f, 0f, -6f), new Vector3(0.028f, 0.46f, 0.028f), mat);
-            AddStrut(armR, "ClawR", new Vector3(0.14f, -1.30f, 0.22f), new Vector3(-40f, -8f, 10f), new Vector3(0.022f, 0.20f, 0.022f), mat);
+            Transform armR = MakePivot("ArmRPivot", torso, new Vector3(0.38f, 0.82f, 0.08f));
+            AddStrut(armR, "UpperArmR", new Vector3(0.09f, -0.38f, 0.02f), new Vector3(-8f, 0f, -16f), new Vector3(0.085f, 0.42f, 0.085f), mat);
+            AddStrut(armR, "ForeArmR", new Vector3(0.15f, -0.94f, 0.12f), new Vector3(-26f, 0f, -6f), new Vector3(0.068f, 0.48f, 0.068f), mat);
 
-            // Jagged wire-cluster head reaching ~2.65m height (ZERO round cute sphere!)
             Transform head = MakePivot("HeadPivot", torso, new Vector3(0.03f, 0.96f, 0.12f));
-            AddStrut(head, "Neck", new Vector3(0f, 0.10f, 0.04f), new Vector3(24f, 0f, -8f), new Vector3(0.038f, 0.14f, 0.038f), mat);
-            AddStrut(head, "CrownL", new Vector3(-0.08f, 0.28f, 0.02f), new Vector3(-12f, 20f, 24f), new Vector3(0.032f, 0.22f, 0.032f), mat);
-            AddStrut(head, "CrownR", new Vector3(0.09f, 0.30f, -0.02f), new Vector3(14f, -15f, -28f), new Vector3(0.030f, 0.24f, 0.030f), mat);
-            AddStrut(head, "CrownC", new Vector3(0.01f, 0.34f, 0.08f), new Vector3(26f, 0f, 6f), new Vector3(0.038f, 0.20f, 0.038f), mat);
+            AddStrut(head, "Neck", new Vector3(0f, 0.12f, 0.04f), new Vector3(24f, 0f, -8f), new Vector3(0.10f, 0.18f, 0.10f), mat);
+            AddStrut(head, "CrownL", new Vector3(-0.10f, 0.30f, 0.02f), new Vector3(-12f, 20f, 24f), new Vector3(0.075f, 0.24f, 0.075f), mat);
+            AddStrut(head, "CrownR", new Vector3(0.11f, 0.32f, -0.02f), new Vector3(14f, -15f, -28f), new Vector3(0.075f, 0.26f, 0.075f), mat);
+            AddStrut(head, "CrownC", new Vector3(0.01f, 0.36f, 0.08f), new Vector3(26f, 0f, 6f), new Vector3(0.095f, 0.24f, 0.095f), mat);
 
             ai.legLPivot = legL;
             ai.legRPivot = legR;

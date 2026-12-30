@@ -13,11 +13,6 @@ namespace Backrooms.Runtime.World.A24
         public Material DoorWoodMat;
         public Material DiffuserLitMat;
         public Material DiffuserDarkMat;
-        public Material SofaFabricMat;
-        public Material DarkWoodMat;
-        public Material AgedMetalMat;
-        public Material LampShadeMat;
-        public Material WetSignMat;
     }
 
     public sealed class A24BuiltWorldRefs
@@ -34,13 +29,11 @@ namespace Backrooms.Runtime.World.A24
     }
 
     /// <summary>
-    /// Studio-grade continuous merged mesh builder (T-109):
-    /// - Zero pop-in: ENTIRE 128x128m world renders simultaneously in ~9-12 static draw calls!
-    /// - Automatic winding-verified AddQuad prevents any inside-out triangles ever.
-    /// - World-space seamless UVs across floors, varied ceiling heights (3.85/4.65/5.65m),
-    ///   stepped coffer fascia strips, greedy-merged perimeter walls, intersecting stub baffles,
-    ///   angled A24 glitch walls, off-grid columns, dropped soffits, strict 1.20x1.20m square diffusers,
-    ///   concrete Exit Vestibule, and retro "Still Life" furniture vignettes (natural + wall-clipped!).
+    /// T-109b Pure Liminality Continuous Merged Mesh Builder:
+    /// - 100% real Liminality wallpaper walls, carpet floor, acoustic ceilings, strict 1.20x1.20m
+    ///   square fluorescent lights + concrete Exit Vestibule (Old_white_wooden_door).
+    /// - ZERO raw furniture props, ZERO angled/overlapping glitch walls, ZERO tilted pillars!
+    /// - Entire 128x128m world renders simultaneously in just ~7 static draw calls -> ZERO pop-in!
     /// </summary>
     public static class A24MeshBuilder
     {
@@ -62,7 +55,6 @@ namespace Backrooms.Runtime.World.A24
                 Vector3 cross = Vector3.Cross(p1 - p0, p2 - p0);
                 if (Vector3.Dot(cross, expectedNormal) < 0f)
                 {
-                    // Swap p1 & p3 so LH outward winding strictly matches expectedNormal!
                     Vector3 tv = p1; p1 = p3; p3 = tv;
                     Vector2 tu = uv1; uv1 = uv3; uv3 = tu;
                 }
@@ -80,21 +72,18 @@ namespace Backrooms.Runtime.World.A24
                 Vector3 h = size * 0.5f;
                 Vector3[] lp =
                 {
-                    new(-h.x,-h.y, h.z), new( h.x,-h.y, h.z), new( h.x, h.y, h.z), new(-h.x, h.y, h.z), // +Z
-                    new( h.x,-h.y,-h.z), new(-h.x,-h.y,-h.z), new(-h.x, h.y,-h.z), new( h.x, h.y,-h.z), // -Z
-                    new( h.x,-h.y, h.z), new( h.x,-h.y,-h.z), new( h.x, h.y,-h.z), new( h.x, h.y, h.z), // +X
-                    new(-h.x,-h.y,-h.z), new(-h.x,-h.y, h.z), new(-h.x, h.y, h.z), new(-h.x, h.y,-h.z), // -X
-                    new(-h.x, h.y, h.z), new( h.x, h.y, h.z), new( h.x, h.y,-h.z), new(-h.x, h.y,-h.z), // +Y
-                    new(-h.x,-h.y,-h.z), new( h.x,-h.y,-h.z), new( h.x,-h.y, h.z), new(-h.x,-h.y, h.z)  // -Y
+                    new(-h.x,-h.y, h.z), new( h.x,-h.y, h.z), new( h.x, h.y, h.z), new(-h.x, h.y, h.z),
+                    new( h.x,-h.y,-h.z), new(-h.x,-h.y,-h.z), new(-h.x, h.y,-h.z), new( h.x, h.y,-h.z),
+                    new( h.x,-h.y, h.z), new( h.x,-h.y,-h.z), new( h.x, h.y,-h.z), new( h.x, h.y, h.z),
+                    new(-h.x,-h.y,-h.z), new(-h.x,-h.y, h.z), new(-h.x, h.y, h.z), new(-h.x, h.y,-h.z),
+                    new(-h.x, h.y, h.z), new( h.x, h.y, h.z), new( h.x, h.y,-h.z), new(-h.x, h.y,-h.z),
+                    new(-h.x,-h.y,-h.z), new( h.x,-h.y,-h.z), new( h.x,-h.y, h.z), new(-h.x,-h.y, h.z)
                 };
                 Vector3[] ln = { Vector3.forward, Vector3.back, Vector3.right, Vector3.left, Vector3.up, Vector3.down };
                 float ux = size.x / Mathf.Max(0.1f, tileU);
                 float uy = size.y / Mathf.Max(0.1f, tileV);
                 float uz = size.z / Mathf.Max(0.1f, tileU);
-                Vector2[] faceDim =
-                {
-                    new(ux, uy), new(ux, uy), new(uz, uy), new(uz, uy), new(ux, uz), new(ux, uz)
-                };
+                Vector2[] faceDim = { new(ux, uy), new(ux, uy), new(uz, uy), new(uz, uy), new(ux, uz), new(ux, uz) };
 
                 int maxFaces = skipTopBottom ? 4 : 6;
                 for (int f = 0; f < maxFaces; f++)
@@ -103,12 +92,9 @@ namespace Backrooms.Runtime.World.A24
                     Vector3 n = rot * ln[f];
                     Vector2 d = faceDim[f];
                     AddQuad(
-                        center + rot * lp[o + 0],
-                        center + rot * lp[o + 1],
-                        center + rot * lp[o + 2],
-                        center + rot * lp[o + 3],
-                        n,
-                        Vector2.zero, new Vector2(d.x, 0f), new Vector2(d.x, d.y), new Vector2(0f, d.y));
+                        center + rot * lp[o + 0], center + rot * lp[o + 1],
+                        center + rot * lp[o + 2], center + rot * lp[o + 3],
+                        n, Vector2.zero, new Vector2(d.x, 0f), new Vector2(d.x, d.y), new Vector2(0f, d.y));
                 }
             }
 
@@ -141,17 +127,8 @@ namespace Backrooms.Runtime.World.A24
             MeshAccum concAcc = new MeshAccum();
             MeshAccum diffLitAcc = new MeshAccum();
             MeshAccum diffDarkAcc = new MeshAccum();
-            MeshAccum sofaAcc = new MeshAccum();
-            MeshAccum woodAcc = new MeshAccum();
-            MeshAccum metalAcc = new MeshAccum();
-            MeshAccum lampAcc = new MeshAccum();
-            MeshAccum signAcc = new MeshAccum();
-            MeshAccum orphanDoorAcc = new MeshAccum();
 
             int mergedWallQuads = 0;
-
-            // 1) Continuous unbroken floor slab (carpet) + per-cell ceiling heights + stepped coffer fascia!
-            // Single floor collider spans the whole 128x128m world (Y = [-0.25..0.00]) -> zero seam snags!
             AddColliderBox(colRoot.transform, "FloorSlabCol", new Vector3(0f, -0.125f, 0f), new Vector3(A24WorldPlan.WorldSize, 0.25f, A24WorldPlan.WorldSize), Quaternion.identity);
 
             for (int gz = 0; gz < A24WorldPlan.GridSize; gz++)
@@ -167,7 +144,6 @@ namespace Backrooms.Runtime.World.A24
                     float z1 = z0 + A24WorldPlan.CellSize;
                     float cy = plan.cellCeilY[idx];
 
-                    // Floor quad (concrete inside Exit Vestibule, continuous Liminality carpet everywhere else!)
                     MeshAccum fTarget = plan.cellConcrete[idx] ? concAcc : carpetAcc;
                     float fScale = plan.cellConcrete[idx] ? 3.0f : CarpetTile;
                     fTarget.AddQuad(
@@ -176,25 +152,22 @@ namespace Backrooms.Runtime.World.A24
                         new Vector2(x0 / fScale, z1 / fScale), new Vector2(x1 / fScale, z1 / fScale),
                         new Vector2(x1 / fScale, z0 / fScale), new Vector2(x0 / fScale, z0 / fScale));
 
-                    // Ceiling quad at cell's height (world-space UVs -> zero tile resets across rooms!)
                     roofAcc.AddQuad(
                         new Vector3(x0, cy, z0), new Vector3(x1, cy, z0), new Vector3(x1, cy, z1), new Vector3(x0, cy, z1),
                         Vector3.down,
                         new Vector2(x0 / RoofTile, z0 / RoofTile), new Vector2(x1 / RoofTile, z0 / RoofTile),
                         new Vector2(x1 / RoofTile, z1 / RoofTile), new Vector2(x0 / RoofTile, z1 / RoofTile));
 
-                    // Vertical coffer fascia walls wherever neighbor open cell has a LOWER ceiling!
-                    TryAddCeilingStepWall(plan, wallAcc, gx, gz, gx, gz + 1, x0, z1, x1, z1, Vector3.back, cy);
-                    TryAddCeilingStepWall(plan, wallAcc, gx, gz, gx, gz - 1, x1, z0, x0, z0, Vector3.forward, cy);
-                    TryAddCeilingStepWall(plan, wallAcc, gx, gz, gx + 1, gz, x1, z1, x1, z0, Vector3.left, cy);
-                    TryAddCeilingStepWall(plan, wallAcc, gx, gz, gx - 1, gz, x0, z0, x0, z1, Vector3.right, cy);
+                    TryAddCeilingStepWall(plan, wallAcc, gx, gz + 1, x0, z1, x1, z1, Vector3.back, cy);
+                    TryAddCeilingStepWall(plan, wallAcc, gx, gz - 1, x1, z0, x0, z0, Vector3.forward, cy);
+                    TryAddCeilingStepWall(plan, wallAcc, gx + 1, gz, x1, z1, x1, z0, Vector3.left, cy);
+                    TryAddCeilingStepWall(plan, wallAcc, gx - 1, gz, x0, z0, x0, z1, Vector3.right, cy);
                 }
             }
 
-            // 2) Greedy-merged structural wall faces + merged solid wall colliders!
             mergedWallQuads += BuildMergedBoundaryWallsAndColliders(plan, wallAcc, concAcc, colRoot.transform);
 
-            // 3) Interior thin baffles, angled A24 glitch walls, off-grid columns, and dropped soffits
+            // Clean non-overlapping orthogonal interior dividers & symmetric pillars
             for (int i = 0; i < plan.interiorBaffles.Count; i++)
             {
                 A24WallSegment ws = plan.interiorBaffles[i];
@@ -202,29 +175,19 @@ namespace Backrooms.Runtime.World.A24
                 Vector3 center = new Vector3(ws.center.x, ws.height * 0.5f, ws.center.y);
                 Vector3 size = new Vector3(ws.length, ws.height, ws.thickness);
                 (ws.isConcrete ? concAcc : wallAcc).AddWorldBox(center, size, rot, WallTileU, WallTileV, true);
-                AddColliderBox(colRoot.transform, $"Baffle_{i}", center, size, rot);
+                AddColliderBox(colRoot.transform, $"Divider_{i}", center, size, rot);
             }
 
             for (int i = 0; i < plan.pillars.Count; i++)
             {
                 A24PillarSpec p = plan.pillars[i];
-                Quaternion rot = Quaternion.Euler(0f, p.yawDeg, 0f);
                 Vector3 center = new Vector3(p.center.x, p.height * 0.5f, p.center.y);
                 Vector3 size = new Vector3(p.sizeX, p.height, p.sizeZ);
-                wallAcc.AddWorldBox(center, size, rot, WallTileU, WallTileV, true);
-                AddColliderBox(colRoot.transform, $"Pillar_{i}", center, size, rot);
+                wallAcc.AddWorldBox(center, size, Quaternion.identity, WallTileU, WallTileV, true);
+                AddColliderBox(colRoot.transform, $"Pillar_{i}", center, size, Quaternion.identity);
             }
 
-            for (int i = 0; i < plan.soffits.Count; i++)
-            {
-                A24SoffitBeam s = plan.soffits[i];
-                float h = Mathf.Max(0.25f, s.topY - s.bottomY);
-                Vector3 center = new Vector3(s.center.x, s.bottomY + h * 0.5f, s.center.y);
-                Vector3 size = new Vector3(s.sizeX, h, s.sizeZ);
-                wallAcc.AddWorldBox(center, size, Quaternion.identity, WallTileU, WallTileV, false);
-            }
-
-            // 4) Strict 1.20x1.20m flush square ceiling diffusers (all static in 1 draw call; lone exit separate!)
+            // Strict 1.20x1.20m flush square ceiling diffusers
             Renderer exitLoneRenderer = null;
             Vector3 exitLonePos = plan.exitDoorWorldPos + Vector3.up * 4.55f;
             for (int i = 0; i < plan.lights.Count; i++)
@@ -251,7 +214,7 @@ namespace Backrooms.Runtime.World.A24
                 }
             }
 
-            // 5) Concrete Exit Vestibule frame + hinged Old_white_wooden_door!
+            // Concrete Exit Vestibule frame + real Old_white_wooden_door!
             Quaternion doorRot = Quaternion.Euler(0f, plan.exitDoorYawDeg, 0f);
             Vector3 doorFrameCenter = plan.exitDoorWorldPos;
             concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(-0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot, 2.5f, 4.65f);
@@ -270,13 +233,6 @@ namespace Backrooms.Runtime.World.A24
             GameObject leafGo = EmitMeshObject(pivot.transform, "OldWhiteWoodenDoor", leafAcc.BuildMesh("ExitDoorLeaf", true), mats.DoorWoodMat, ShadowCastingMode.Off);
             BoxCollider doorCol = leafGo.AddComponent<BoxCollider>();
 
-            // 6) Scatter A24 "Still Life" retro furniture (natural + wall-clipped anomalies!)
-            for (int i = 0; i < plan.props.Count; i++)
-            {
-                AddStillLifeProp(plan.props[i], sofaAcc, woodAcc, metalAcc, lampAcc, signAcc, orphanDoorAcc, colRoot.transform, i);
-            }
-
-            // Emit minimal draw-call merged static renderers
             int totalTris = 0;
             int batches = 0;
             EmitBatch(root.transform, "World_Walls", wallAcc, mats.WallMat, true, ref totalTris, ref batches);
@@ -285,12 +241,6 @@ namespace Backrooms.Runtime.World.A24
             EmitBatch(root.transform, "World_Concrete", concAcc, mats.ConcreteMat, true, ref totalTris, ref batches);
             EmitBatch(root.transform, "World_DiffusersLit", diffLitAcc, mats.DiffuserLitMat, false, ref totalTris, ref batches);
             EmitBatch(root.transform, "World_DiffusersDark", diffDarkAcc, mats.DiffuserDarkMat, false, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_Sofas", sofaAcc, mats.SofaFabricMat, true, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_Wood", woodAcc, mats.DarkWoodMat, true, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_Metal", metalAcc, mats.AgedMetalMat, true, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_LampShades", lampAcc, mats.LampShadeMat, true, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_WetSigns", signAcc, mats.WetSignMat, true, ref totalTris, ref batches);
-            EmitBatch(root.transform, "Props_OrphanDoors", orphanDoorAcc, mats.DoorWoodMat, true, ref totalTris, ref batches);
 
             totalTris += leafAcc.tris.Count / 3;
             batches += (exitLoneRenderer != null ? 2 : 1);
@@ -309,7 +259,7 @@ namespace Backrooms.Runtime.World.A24
             };
         }
 
-        private static void TryAddCeilingStepWall(A24WorldPlan plan, MeshAccum wallAcc, int gx, int gz, int nx, int nz, float x0, float z0, float x1, float z1, Vector3 inwardNormal, float myY)
+        private static void TryAddCeilingStepWall(A24WorldPlan plan, MeshAccum wallAcc, int nx, int nz, float x0, float z0, float x1, float z1, Vector3 inwardNormal, float myY)
         {
             if (!plan.IsOpen(nx, nz)) return;
             float nY = plan.cellCeilY[A24WorldPlan.Idx(nx, nz)];
@@ -331,10 +281,9 @@ namespace Backrooms.Runtime.World.A24
             const float cs = A24WorldPlan.CellSize;
             const float hw = A24WorldPlan.HalfWorld;
 
-            // Merge horizontal wall faces along Z boundaries (faces pointing +Z or -Z)
             for (int gz = 0; gz < N; gz++)
             {
-                for (int dir = 0; dir < 2; dir++) // 0 = north face of open cell (+Z solid), 1 = south face (-Z solid)
+                for (int dir = 0; dir < 2; dir++)
                 {
                     int dz = dir == 0 ? 1 : -1;
                     Vector3 faceNormal = dir == 0 ? Vector3.back : Vector3.forward;
@@ -370,10 +319,9 @@ namespace Backrooms.Runtime.World.A24
                 }
             }
 
-            // Merge vertical wall faces along X boundaries (faces pointing +X or -X)
             for (int gx = 0; gx < N; gx++)
             {
-                for (int dir = 0; dir < 2; dir++) // 0 = east face (+X solid), 1 = west face (-X solid)
+                for (int dir = 0; dir < 2; dir++)
                 {
                     int dx = dir == 0 ? 1 : -1;
                     Vector3 faceNormal = dir == 0 ? Vector3.left : Vector3.right;
@@ -409,7 +357,6 @@ namespace Backrooms.Runtime.World.A24
                 }
             }
 
-            // Merge solid wall cells into horizontal BoxColliders along X (super fast PhysX + NavMesh!)
             int colCount = 0;
             for (int gz = 0; gz < N; gz++)
             {
@@ -417,7 +364,6 @@ namespace Backrooms.Runtime.World.A24
                 while (gx < N)
                 {
                     if (plan.cellOpen[A24WorldPlan.Idx(gx, gz)]) { gx++; continue; }
-                    // Only emit colliders for solid spans touching at least one open cell (skips deep interior void!)
                     int start = gx;
                     bool touchesOpen = false;
                     while (gx < N && !plan.cellOpen[A24WorldPlan.Idx(gx, gz)])
@@ -439,90 +385,15 @@ namespace Backrooms.Runtime.World.A24
             return quads;
         }
 
-        private static bool NeedsFace(A24WorldPlan plan, int ox, int oz, int sx, int sz)
-        {
-            return plan.IsOpen(ox, oz) && !plan.IsOpen(sx, sz);
-        }
-
-        private static void AddStillLifeProp(A24PropSpec p, MeshAccum sofaAcc, MeshAccum woodAcc, MeshAccum metalAcc, MeshAccum lampAcc, MeshAccum signAcc, MeshAccum orphanDoorAcc, Transform colParent, int idx)
-        {
-            Quaternion rot = Quaternion.Euler(0f, p.yawDeg, 0f);
-            Vector3 b = p.position;
-            float s = p.scale;
-
-            switch (p.kind)
-            {
-                case A24PropKind.Sofa:
-                    // Vintage 3-seat living room sofa (seat + back + 2 arms + 4 wooden legs!)
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0f, 0.34f * s, 0.04f * s), new Vector3(2.05f * s, 0.28f * s, 0.82f * s), rot, 1.4f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0f, 0.68f * s, -0.32f * s), new Vector3(2.05f * s, 0.62f * s, 0.24f * s), rot, 1.4f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(-0.96f * s, 0.50f * s, 0.02f * s), new Vector3(0.22f * s, 0.44f * s, 0.86f * s), rot, 1.0f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0.96f * s, 0.50f * s, 0.02f * s), new Vector3(0.22f * s, 0.44f * s, 0.86f * s), rot, 1.0f, 1.0f);
-                    woodAcc.AddWorldBox(b + rot * new Vector3(-0.88f * s, 0.10f * s, 0.30f * s), new Vector3(0.10f * s, 0.20f * s, 0.10f * s), rot, 0.5f, 0.5f);
-                    woodAcc.AddWorldBox(b + rot * new Vector3(0.88f * s, 0.10f * s, 0.30f * s), new Vector3(0.10f * s, 0.20f * s, 0.10f * s), rot, 0.5f, 0.5f);
-                    woodAcc.AddWorldBox(b + rot * new Vector3(-0.88f * s, 0.10f * s, -0.30f * s), new Vector3(0.10f * s, 0.20f * s, 0.10f * s), rot, 0.5f, 0.5f);
-                    woodAcc.AddWorldBox(b + rot * new Vector3(0.88f * s, 0.10f * s, -0.30f * s), new Vector3(0.10f * s, 0.20f * s, 0.10f * s), rot, 0.5f, 0.5f);
-                    if (p.addCollider) AddColliderBox(colParent, $"Prop_Sofa_{idx}", b + rot * new Vector3(0f, 0.46f * s, 0f), new Vector3(2.0f * s, 0.92f * s, 0.82f * s), rot);
-                    break;
-
-                case A24PropKind.Armchair:
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0f, 0.34f * s, 0.04f * s), new Vector3(0.86f * s, 0.26f * s, 0.78f * s), rot, 1.0f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0f, 0.68f * s, -0.30f * s), new Vector3(0.86f * s, 0.62f * s, 0.22f * s), rot, 1.0f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(-0.38f * s, 0.50f * s, 0.02f * s), new Vector3(0.16f * s, 0.40f * s, 0.80f * s), rot, 1.0f, 1.0f);
-                    sofaAcc.AddWorldBox(b + rot * new Vector3(0.38f * s, 0.50f * s, 0.02f * s), new Vector3(0.16f * s, 0.40f * s, 0.80f * s), rot, 1.0f, 1.0f);
-                    if (p.addCollider) AddColliderBox(colParent, $"Prop_Chair_{idx}", b + rot * new Vector3(0f, 0.46f * s, 0f), new Vector3(0.88f * s, 0.92f * s, 0.80f * s), rot);
-                    break;
-
-                case A24PropKind.OfficeDesk:
-                    woodAcc.AddWorldBox(b + rot * new Vector3(0f, 0.75f * s, 0f), new Vector3(1.55f * s, 0.07f * s, 0.76f * s), rot, 1.5f, 1.0f);
-                    woodAcc.AddWorldBox(b + rot * new Vector3(-0.56f * s, 0.36f * s, 0f), new Vector3(0.36f * s, 0.72f * s, 0.68f * s), rot, 1.0f, 1.0f);
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0.68f * s, 0.36f * s, 0.28f * s), new Vector3(0.06f * s, 0.72f * s, 0.06f * s), rot, 0.5f, 1.0f);
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0.68f * s, 0.36f * s, -0.28f * s), new Vector3(0.06f * s, 0.72f * s, 0.06f * s), rot, 0.5f, 1.0f);
-                    if (p.addCollider) AddColliderBox(colParent, $"Prop_Desk_{idx}", b + rot * new Vector3(0f, 0.40f * s, 0f), new Vector3(1.55f * s, 0.80f * s, 0.76f * s), rot);
-                    break;
-
-                case A24PropKind.FloorLamp:
-                    metalAcc.AddWorldBox(b + new Vector3(0f, 0.03f * s, 0f), new Vector3(0.34f * s, 0.06f * s, 0.34f * s), rot, 0.5f, 0.5f);
-                    metalAcc.AddWorldBox(b + new Vector3(0f, 0.86f * s, 0f), new Vector3(0.045f * s, 1.62f * s, 0.045f * s), rot, 0.2f, 1.5f);
-                    lampAcc.AddWorldBox(b + new Vector3(0f, 1.68f * s, 0f), new Vector3(0.38f * s, 0.32f * s, 0.38f * s), rot, 1.0f, 1.0f);
-                    break;
-
-                case A24PropKind.FilingCabinet:
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0f, 0.68f * s, 0f), new Vector3(0.46f * s, 1.36f * s, 0.66f * s), rot, 1.0f, 1.4f);
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0f, 1.04f * s, 0.34f * s), new Vector3(0.18f * s, 0.04f * s, 0.04f * s), rot, 0.5f, 0.5f);
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0f, 0.54f * s, 0.34f * s), new Vector3(0.18f * s, 0.04f * s, 0.04f * s), rot, 0.5f, 0.5f);
-                    if (p.addCollider) AddColliderBox(colParent, $"Prop_Cab_{idx}", b + rot * new Vector3(0f, 0.68f * s, 0f), new Vector3(0.46f * s, 1.36f * s, 0.66f * s), rot);
-                    break;
-
-                case A24PropKind.VcrUnit:
-                    woodAcc.AddWorldBox(b + rot * new Vector3(0f, 0.26f * s, 0f), new Vector3(0.68f * s, 0.52f * s, 0.48f * s), rot, 1.0f, 1.0f);
-                    metalAcc.AddWorldBox(b + rot * new Vector3(0f, 0.72f * s, 0f), new Vector3(0.52f * s, 0.42f * s, 0.44f * s), rot, 1.0f, 1.0f);
-                    break;
-
-                case A24PropKind.WetFloorSign:
-                    Quaternion leanA = rot * Quaternion.Euler(14f, 0f, 0f);
-                    Quaternion leanB = rot * Quaternion.Euler(-14f, 0f, 0f);
-                    signAcc.AddWorldBox(b + rot * new Vector3(0f, 0.30f * s, -0.09f * s), new Vector3(0.32f * s, 0.62f * s, 0.025f * s), leanA, 1.0f, 1.0f);
-                    signAcc.AddWorldBox(b + rot * new Vector3(0f, 0.30f * s, 0.09f * s), new Vector3(0.32f * s, 0.62f * s, 0.025f * s), leanB, 1.0f, 1.0f);
-                    break;
-
-                case A24PropKind.OrphanDoor:
-                    // Uncanny white wooden door embedded flush in a solid yellow wall leading nowhere!
-                    orphanDoorAcc.AddWorldBox(b + rot * new Vector3(0f, 1.15f, 0f), new Vector3(1.18f, 2.30f, 0.14f), rot, 1.18f, 2.30f);
-                    break;
-            }
-        }
+        private static bool NeedsFace(A24WorldPlan plan, int ox, int oz, int sx, int sz) => plan.IsOpen(ox, oz) && !plan.IsOpen(sx, sz);
 
         private static Renderer CreateSingleDiffuser(Transform parent, string name, Vector3 pos, Material mat)
         {
             MeshAccum q = new MeshAccum();
             q.AddQuad(
-                new Vector3(-DiffuserHalf, 0f, -DiffuserHalf),
-                new Vector3(DiffuserHalf, 0f, -DiffuserHalf),
-                new Vector3(DiffuserHalf, 0f, DiffuserHalf),
-                new Vector3(-DiffuserHalf, 0f, DiffuserHalf),
-                Vector3.down,
-                Vector2.zero, Vector2.right, Vector2.one, Vector2.up);
+                new Vector3(-DiffuserHalf, 0f, -DiffuserHalf), new Vector3(DiffuserHalf, 0f, -DiffuserHalf),
+                new Vector3(DiffuserHalf, 0f, DiffuserHalf), new Vector3(-DiffuserHalf, 0f, DiffuserHalf),
+                Vector3.down, Vector2.zero, Vector2.right, Vector2.one, Vector2.up);
             GameObject go = EmitMeshObject(parent, name, q.BuildMesh(name + "_Mesh", false), mat, ShadowCastingMode.Off);
             go.transform.position = pos;
             return go.GetComponent<Renderer>();
@@ -531,8 +402,7 @@ namespace Backrooms.Runtime.World.A24
         private static void EmitBatch(Transform parent, string name, MeshAccum acc, Material mat, bool needTangents, ref int totalTris, ref int batches)
         {
             if (acc.tris.Count == 0 || mat == null) return;
-            Mesh m = acc.BuildMesh(name + "_Mesh", needTangents);
-            EmitMeshObject(parent, name, m, mat, ShadowCastingMode.Off);
+            EmitMeshObject(parent, name, acc.BuildMesh(name + "_Mesh", needTangents), mat, ShadowCastingMode.Off);
             totalTris += acc.tris.Count / 3;
             batches++;
         }
@@ -555,8 +425,7 @@ namespace Backrooms.Runtime.World.A24
             go.transform.SetParent(parent, false);
             go.transform.position = center;
             go.transform.rotation = rot;
-            BoxCollider bc = go.AddComponent<BoxCollider>();
-            bc.size = size;
+            go.AddComponent<BoxCollider>().size = size;
         }
     }
 }

@@ -199,8 +199,8 @@ Shader "Unlisted/LiminalWorldMap"
                     }
                 #endif
 
-                // Soft SDR shoulder roll-off prevents blown-out neon white highlights close to walls
-                color = color / (1.0h + color * 0.18h);
+                // Soft SDR shoulder roll-off prevents blown-out bright yellow walls under square panels
+                color = color / (1.0h + color * 0.42h);
                 return half4(color, 1.0h);
             }
             ENDHLSL

@@ -189,10 +189,10 @@ namespace Backrooms.Editor
             A24LightSolver.SolveStats stats = solver.SolveIntoArray(plan, out _);
             Assert(!stats.hasNaN, "A24LightSolver produced NaN or Infinity texel.");
             Assert(stats.totalOpenTexels > 1000, $"A24LightSolver too few open texels: {stats.totalOpenTexels}");
-            Assert(stats.avgOpenLuminance >= 0.08f && stats.avgOpenLuminance <= 1.25f,
+            Assert(stats.avgOpenLuminance >= 0.05f && stats.avgOpenLuminance <= 1.25f,
                 $"A24LightSolver avg luminance out of healthy range: {stats.avgOpenLuminance:F3}");
-            Assert(stats.maxLuminance >= 0.45f, $"A24LightSolver peak luminance too dim: {stats.maxLuminance:F3}");
-            Debug.Log($"[T-109][SelfTest] A24LightSolver passed | avg={stats.avgOpenLuminance:F3} | max={stats.maxLuminance:F3} | dark={stats.nearBlackOpenTexels}/{stats.totalOpenTexels}");
+            Assert(stats.maxLuminance >= 0.35f, $"A24LightSolver peak luminance too dim: {stats.maxLuminance:F3}");
+            Debug.Log($"[T-109b][SelfTest] A24LightSolver passed | avg={stats.avgOpenLuminance:F3} | max={stats.maxLuminance:F3} | dark={stats.nearBlackOpenTexels}/{stats.totalOpenTexels}");
         }
 
         private static void Assert(bool condition, string message)
