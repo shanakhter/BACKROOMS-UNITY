@@ -15,6 +15,7 @@ using Backrooms.Runtime.Level0;
 using Backrooms.Runtime.Platform;
 using Backrooms.Runtime.World.A24;
 using Material = UnityEngine.Material;
+using Matrix4x4 = UnityEngine.Matrix4x4;
 using SerializedObject = UnityEditor.SerializedObject;
 using Vector3 = UnityEngine.Vector3;
 
