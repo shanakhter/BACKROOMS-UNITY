@@ -68,7 +68,7 @@ namespace Backrooms.Editor
             public float TotalBakeSeconds;
         }
 
-        private struct BuiltRefs
+        private sealed class BuiltRefs
         {
             public List<Renderer> Diffusers;
             public List<Renderer> Walls;
@@ -91,6 +91,7 @@ namespace Backrooms.Editor
             Directory.CreateDirectory(GenMeshesDir);
             Directory.CreateDirectory(GenMatsDir);
             Directory.CreateDirectory(GenLmDir);
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
             ChunkMaterialSet mats = BuildSharedMaterials();
             LightingSettings ls = CreateChunkLightingSettings();
@@ -228,8 +229,13 @@ namespace Backrooms.Editor
                 pld.exitLoneDiffuser = refs.ExitLoneDiffuser;
 
                 string prefabPath = $"{PrefabsDir}/{id}.prefab";
-                GameObject savedPrefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
-                summary.Prefabs[i] = savedPrefab.GetComponent<PrefabLightmapData>();
+                GameObject savedPrefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool saveOk);
+                if (!saveOk || savedPrefab == null)
+                    throw new Exception($"[T-108] SaveAsPrefabAsset failed for {prefabPath} (saveOk={saveOk})!");
+                PrefabLightmapData savedPld = savedPrefab.GetComponent<PrefabLightmapData>();
+                if (savedPld == null)
+                    throw new Exception($"[T-108] Saved prefab {prefabPath} missing PrefabLightmapData component!");
+                summary.Prefabs[i] = savedPld;
                 summary.TotalLightmaps += savedTexList.Count;
                 summary.TotalNavMeshTris += navTris;
                 summary.TotalDiffusers += refs.DiffuserCount;
@@ -242,13 +248,25 @@ namespace Backrooms.Editor
                 if (AssetDatabase.IsValidFolder(stageFolder))
                     AssetDatabase.DeleteAsset(stageFolder);
 
-                Debug.Log($"[T-108][Chunk] {id} | mask={mask} | LM={savedTexList.Count} | diffusers={refs.DiffuserCount} | navTris={navTris} | entries={lmEntries.Count}");
+                Debug.Log($"[T-108][Chunk] {id} | mask={mask} | LM={savedTexList.Count} | diffusers={refs.DiffuserCount} | navTris={navTris} | entries={lmEntries.Count} | exitDoor={(refs.ExitDoorPivot != null)}");
             }
 
             totalSw.Stop();
             summary.TotalBakeSeconds = (float)totalSw.Elapsed.TotalSeconds;
             AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            // Reload all 10 saved prefab assets cleanly from disk so post-refresh references are guaranteed valid
+            for (int i = 0; i < 10; i++)
+            {
+                string prefabPath = $"{PrefabsDir}/{ids[i]}.prefab";
+                GameObject diskGo = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                PrefabLightmapData diskPld = diskGo != null ? diskGo.GetComponent<PrefabLightmapData>() : null;
+                if (diskPld == null)
+                    throw new Exception($"[T-108] Post-refresh LoadAssetAtPath failed for {prefabPath} (diskGo={diskGo != null})!");
+                summary.Prefabs[i] = diskPld;
+            }
+
             Debug.Log($"[T-108][ChunkBakeComplete] chunks=10 | totalLM={summary.TotalLightmaps} | totalDiffusers={summary.TotalDiffusers} | maxAspectDelta={summary.MaxDiffuserAspectDelta:F4} | totalNavTris={summary.TotalNavMeshTris} | elapsed={summary.TotalBakeSeconds:F1}s");
             return summary;
         }
