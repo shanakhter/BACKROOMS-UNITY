@@ -3,6 +3,7 @@ using UnityEngine;
 using Backrooms.Core.Config;
 using Backrooms.Core.Content;
 using Backrooms.Core.Math;
+using Backrooms.Runtime.World.A24;
 
 namespace Backrooms.Editor
 {
@@ -18,7 +19,9 @@ namespace Backrooms.Editor
             TestRunConfigScaling();
             TestChapterCatalogAndDlcExtensibility();
             TestHumanAssetSlotCatalog();
-            Debug.Log("[Backrooms: Unlisted][SelfTest] ALL 8 CORE INVARIANT SUITES PASSED.");
+            TestA24Planner20Seeds();
+            TestA24LightSolverQuality();
+            Debug.Log("[Backrooms: Unlisted][SelfTest] ALL 10 CORE INVARIANT SUITES PASSED.");
         }
 
         private static void TestDeterministicRng()
@@ -166,6 +169,30 @@ namespace Backrooms.Editor
                 Assert(!string.IsNullOrWhiteSpace(slots[i].SlotId), $"Asset slot {i} missing SlotId.");
                 Assert(!string.IsNullOrWhiteSpace(slots[i].ResourcesKey), $"Asset slot {i} missing ResourcesKey.");
             }
+        }
+
+        private static void TestA24Planner20Seeds()
+        {
+            int[] seeds =
+            {
+                0, 1, 7, 42, 99, 1337, 1998, 2026, 7919, 12345,
+                65536, 199101, 199104, 555777, 999999, -1, -42, -1337, -424242, int.MaxValue / 2
+            };
+            A24LayoutPlanner.VerifyDeterminismAndQualityOrThrow(seeds);
+            Debug.Log($"[T-109][SelfTest] A24LayoutPlanner passed {seeds.Length}/20 seeds (100% reachable, 0 leaks, deterministic).");
+        }
+
+        private static void TestA24LightSolverQuality()
+        {
+            A24WorldPlan plan = A24LayoutPlanner.Generate(1337, 1, false);
+            A24LightSolver solver = new A24LightSolver();
+            A24LightSolver.SolveStats stats = solver.SolveIntoArray(plan, out _);
+            Assert(!stats.hasNaN, "A24LightSolver produced NaN or Infinity texel.");
+            Assert(stats.totalOpenTexels > 1000, $"A24LightSolver too few open texels: {stats.totalOpenTexels}");
+            Assert(stats.avgOpenLuminance >= 0.08f && stats.avgOpenLuminance <= 1.25f,
+                $"A24LightSolver avg luminance out of healthy range: {stats.avgOpenLuminance:F3}");
+            Assert(stats.maxLuminance >= 0.45f, $"A24LightSolver peak luminance too dim: {stats.maxLuminance:F3}");
+            Debug.Log($"[T-109][SelfTest] A24LightSolver passed | avg={stats.avgOpenLuminance:F3} | max={stats.maxLuminance:F3} | dark={stats.nearBlackOpenTexels}/{stats.totalOpenTexels}");
         }
 
         private static void Assert(bool condition, string message)

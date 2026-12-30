@@ -45,6 +45,11 @@ namespace Backrooms.Runtime.AI
 
         [Header("Visual Rig")]
         public Transform headPivot;
+        public Transform torsoPivot;
+        public Transform legLPivot;
+        public Transform legRPivot;
+        public Transform armLPivot;
+        public Transform armRPivot;
 
         public AiBlackboard Blackboard { get; } = new AiBlackboard();
 
@@ -437,11 +442,39 @@ namespace Backrooms.Runtime.AI
                 }
             }
 
+            float speedRatio = (_agent != null && _agent.isOnNavMesh) ? Mathf.Clamp01(_agent.velocity.magnitude / Mathf.Max(0.5f, patrolSpeed)) : 0f;
+            float animRate = Blackboard.playerVisibleNow ? 8.2f : (speedRatio > 0.1f ? 4.4f : 1.4f);
+            _swayPhase += dt * animRate;
+
+            if (torsoPivot != null)
+            {
+                // Uncanny crooked stop-motion lean + jerky breathing twitch
+                float leanFwd = Blackboard.playerVisibleNow ? 18f : 11f;
+                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * 4.5f);
+                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (Blackboard.playerShiningTorchOnMe ? 7f : 4.5f);
+                torsoPivot.localRotation = Quaternion.Euler(leanFwd + lunge, 0f, tilt);
+            }
+
+            if (legLPivot != null && legRPivot != null)
+            {
+                float stride = speedRatio * 24f;
+                legLPivot.localRotation = Quaternion.Euler(Mathf.Sin(_swayPhase) * stride, 0f, -4f);
+                legRPivot.localRotation = Quaternion.Euler(-Mathf.Sin(_swayPhase) * stride * 0.85f, 0f, 5f);
+            }
+
+            if (armLPivot != null && armRPivot != null)
+            {
+                float swing = speedRatio * 18f + (Blackboard.playerVisibleNow ? 14f : 0f);
+                armLPivot.localRotation = Quaternion.Euler(-16f - Mathf.Sin(_swayPhase) * swing, 0f, 8f + Mathf.Cos(_swayPhase * 1.7f) * 5f);
+                armRPivot.localRotation = Quaternion.Euler(-10f + Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -9f - Mathf.Cos(_swayPhase * 1.3f) * 6f);
+            }
+
             if (headPivot != null)
             {
-                _swayPhase += dt * (Blackboard.playerVisibleNow ? 4.8f : 1.4f);
-                float twitch = Blackboard.playerShiningTorchOnMe ? Mathf.Sin(_swayPhase * 7.5f) * 8f : Mathf.Sin(_swayPhase) * 3.5f;
-                headPivot.localRotation = Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 2.5f, 0f, twitch);
+                float twitch = Blackboard.playerShiningTorchOnMe
+                    ? Mathf.Sin(_swayPhase * 6.5f) * 14f
+                    : Mathf.Sin(_swayPhase * 1.3f) * (Blackboard.playerVisibleNow ? 9f : 5f);
+                headPivot.localRotation = Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 4.5f, twitch * 0.6f, twitch);
             }
         }
     }

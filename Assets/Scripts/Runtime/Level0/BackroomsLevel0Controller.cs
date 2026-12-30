@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using Backrooms.Runtime.AI;
 using Backrooms.Runtime.Audio;
-using Backrooms.Runtime.World;
+using Backrooms.Runtime.World.A24;
 using Material = UnityEngine.Material;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
@@ -30,8 +30,8 @@ namespace Backrooms.Runtime.Level0
         [Header("Single-Pass VHS Material (Resources/Materials)")]
         public Material vhsUberMaterial;
 
-        [Header("T-108 Procedural Macro-Chunk Engine & AI")]
-        public MacroChunkWorldGenerator worldGenerator;
+        [Header("T-109 Continuous A24 World Engine & AI")]
+        public A24WorldGenerator worldGenerator;
         public UnlistedHorrorDirector horrorDirector;
 
         [Header("Audio Assets")]
@@ -121,7 +121,7 @@ namespace Backrooms.Runtime.Level0
             Time.timeScale = 1f;
 
             if (worldGenerator == null)
-                worldGenerator = FindFirstObjectByType<MacroChunkWorldGenerator>();
+                worldGenerator = FindFirstObjectByType<A24WorldGenerator>();
             if (horrorDirector == null)
                 horrorDirector = FindFirstObjectByType<UnlistedHorrorDirector>();
 
@@ -131,10 +131,10 @@ namespace Backrooms.Runtime.Level0
             SpawnPlayerRig();
             StartGlobalRoomTone();
 
-            // Build initial live menu mega-map deterministically
+            // Build initial live menu A24 liminal world deterministically
             _baseSeed = UnityEngine.Random.Range(1000, 999999);
             if (worldGenerator != null)
-                worldGenerator.GenerateWorld(_baseSeed, 1, _cameraTf);
+                worldGenerator.GenerateWorld(_baseSeed, 1, _cameraTf, false);
 
             if (horrorDirector != null)
             {
@@ -146,8 +146,7 @@ namespace Backrooms.Runtime.Level0
                 }
             }
 
-            int lmCount = LightmapSettings.lightmaps != null ? LightmapSettings.lightmaps.Length : 0;
-            Debug.Log($"[T-108] Runtime boot complete | Seed={_baseSeed} | BakedLightmaps={lmCount} | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
+            Debug.Log($"[T-109] Runtime boot complete | Seed={_baseSeed} | ContinuousLightmap=256x256 | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
 
             _ui = new UnlistedCamcorderUI();
             _ui.Initialize();
@@ -165,7 +164,7 @@ namespace Backrooms.Runtime.Level0
                 FfwdEnabled = false,
                 CurrentFov = _ui.CurrentFov,
                 CurrentRenderScale = presetBalanced != null ? presetBalanced.renderScale : 0.80f,
-                LightmapCount = lmCount
+                LightmapCount = 1
             };
 
             WireUiAndHud();
@@ -301,7 +300,7 @@ namespace Backrooms.Runtime.Level0
             int mapSeed = unchecked(_baseSeed + _currentDepth * 7919);
             if (worldGenerator != null)
             {
-                worldGenerator.GenerateWorld(mapSeed, _currentDepth, _cameraTf);
+                worldGenerator.GenerateWorld(mapSeed, _currentDepth, _cameraTf, mode == GamePlayMode.Blackout);
                 worldGenerator.SetAllChunksLit(true);
             }
 
@@ -645,8 +644,8 @@ namespace Backrooms.Runtime.Level0
             {
                 horrorDirector.ReportPlayerTorchState(_torch != null && _torch.IsOn);
                 float threat = horrorDirector.Threat01;
-                // Deadzone keeps image clean with zero idle mid-screen VHS tracking band when no entity is close
-                float vhsPanic = Mathf.InverseLerp(0.32f, 1.0f, threat) * 0.65f;
+                // Strict deadzone prevents stray horizontal static lines during calm exploration
+                float vhsPanic = Mathf.InverseLerp(0.45f, 1.0f, threat) * 0.55f;
                 _vhs?.SetPanicLevel(vhsPanic);
                 if (threat > 0.25f && !_panicActive)
                 {
@@ -773,9 +772,9 @@ namespace Backrooms.Runtime.Level0
                 else
                 {
                     worldGenerator.PlayRelayClick();
-                    int darkRowA = (_blackoutWave - 1) % MacroChunkWorldGenerator.GridSize;
-                    int darkRowB = (_blackoutWave + 2) % MacroChunkWorldGenerator.GridSize;
-                    for (int r = 0; r < MacroChunkWorldGenerator.GridSize; r++)
+                    int darkRowA = (_blackoutWave - 1) % A24WorldGenerator.BlackoutBandCount;
+                    int darkRowB = (_blackoutWave + 2) % A24WorldGenerator.BlackoutBandCount;
+                    for (int r = 0; r < A24WorldGenerator.BlackoutBandCount; r++)
                         worldGenerator.SetChunkRowLit(r, r != darkRowA && r != darkRowB);
                     horrorDirector?.SetOutageActive(true);
                     _vhs?.TriggerAutofocusHunt(0.50f, 0.55f);

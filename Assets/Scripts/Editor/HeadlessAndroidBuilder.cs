@@ -13,7 +13,7 @@ using Backrooms.Runtime.AI;
 using Backrooms.Runtime.Audio;
 using Backrooms.Runtime.Level0;
 using Backrooms.Runtime.Platform;
-using Backrooms.Runtime.World;
+using Backrooms.Runtime.World.A24;
 using Material = UnityEngine.Material;
 using SerializedObject = UnityEditor.SerializedObject;
 using Vector3 = UnityEngine.Vector3;
@@ -21,12 +21,13 @@ using Vector3 = UnityEngine.Vector3;
 namespace Backrooms.Editor
 {
     /// <summary>
-    /// T-108 headless Android APK build pipeline:
-    /// - Builds & bakes all 10 24m x 24m Macro-Chunk prefabs (lightmap EXRs + NavMeshData + PrefabLightmapData).
-    /// - Verifies deterministic 4-byte mapSeed generator (seed=1337, 36/36 BFS reachable, 0 leaks, exit >= 5).
-    /// - Assembles Boot.unity with MacroChunkWorldGenerator + UnlistedHorrorDirector (Stalker_Entity) +
-    ///   BackroomsLevel0Controller + single-pass UnlistedVhsUber.
-    /// - Preserves all T-107 60 FPS SDR invariants & verifies <= 12 MB audio budget + zero com.unity.ugui.
+    /// T-109 headless Android APK build pipeline (Studio-Grade Continuous A24 Liminal Engine):
+    /// - Skips slow 10-chunk isolated EXR baking entirely! Builds fast, lean APKs with seamless
+    ///   per-seed 256x256 CPU 2-bounce lightmaps via custom Unlisted/LiminalWorldMap shader.
+    /// - Zero doorway seams, zero room pop-in, grounded y=0 continuous NavMesh.
+    /// - Auto-hooks Assets/Resources/Models/Entity/Bacteria.glb (CC-BY Speed12) when dropped in,
+    ///   with a tall 2.65m crooked wire-tendril horror rig fallback (no cute bowling-pin pawn!).
+    /// - Runs 10 strict PreBuildSelfTests (incl. 20-seed A24 planner + CPU light solver checks).
     /// </summary>
     public static class HeadlessAndroidBuilder
     {
@@ -35,6 +36,8 @@ namespace Backrooms.Editor
 
         private const string ScenePath = "Assets/Scenes/Boot.unity";
         private const string ResMatsDir = "Assets/Resources/Materials";
+        private const string A24MatsDir = "Assets/Generated/A24/Materials";
+        private const string BacteriaGlbPath = "Assets/Resources/Models/Entity/Bacteria.glb";
         private const string VivoxTempResourcePath = "Assets/Resources/VivoxRuntimeConfig.json";
 
         public static void BuildApk()
@@ -51,22 +54,18 @@ namespace Backrooms.Editor
             {
                 Directory.CreateDirectory("Assets/Scenes");
                 Directory.CreateDirectory(ResMatsDir);
+                Directory.CreateDirectory(A24MatsDir);
 
                 ConfigureAndroidPlayerAndAudio();
                 EnsureAlwaysIncludedShaders();
-                ConfigureLightmapShaderStripping();
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
                 Material vhsUberMat = BuildVhsUberMaterial($"{ResMatsDir}/M_UnlistedVhsUber.mat");
                 UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
 
-                // 1) Bake all 10 24m x 24m Macro-Chunk prefabs + isolated lightmaps + standalone NavMeshData!
-                MacroChunkBuilder.BakeSummary bakeSum = MacroChunkBuilder.BuildAll10ChunksAndNavMeshes();
+                // Build real Liminality-textured materials using our seamless Unlisted/LiminalWorldMap shader
+                A24MaterialSet a24Mats = BuildA24Materials();
 
-                // 2) Verify deterministic 4-byte mapSeed generator unit check!
-                MacroChunkWorldGenerator.VerifyDeterminismOrThrow(1337);
-
-                // 3) Assemble clean Boot.unity holding the generator + AI + controller
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 RenderSettings.fog = false;
                 RenderSettings.ambientMode = AmbientMode.Flat;
@@ -79,28 +78,27 @@ namespace Backrooms.Editor
                 RenderSettings.reflectionIntensity = 0f;
                 RenderSettings.skybox = null;
 
-                GameObject genGo = new GameObject("MacroChunkWorldGenerator");
-                MacroChunkWorldGenerator gen = genGo.AddComponent<MacroChunkWorldGenerator>();
-                // Load fresh disk references AFTER NewScene so Unity never unloads native prefab handles!
-                PrefabLightmapData[] freshPrefabs = MacroChunkBuilder.LoadSavedChunkPrefabs();
-                MacroChunkBuilder.ChunkMaterialSet freshMats = MacroChunkBuilder.LoadSavedMaterialSet();
-                gen.chunkPrefabs = freshPrefabs;
-                gen.diffuserLitMat = freshMats.DiffuserLit;
-                gen.diffuserDarkMat = freshMats.DiffuserDark;
-                gen.wallLitMat = freshMats.WallLit;
-                gen.wallDarkMat = freshMats.WallDark;
-                gen.floorLitMat = freshMats.CarpetLit;
-                gen.floorDarkMat = freshMats.CarpetDark;
-                gen.roofLitMat = freshMats.RoofLit;
-                gen.roofDarkMat = freshMats.RoofDark;
-                bakeSum.Prefabs = freshPrefabs;
-                bakeSum.Materials = freshMats;
+                GameObject genGo = new GameObject("A24WorldGenerator");
+                A24WorldGenerator gen = genGo.AddComponent<A24WorldGenerator>();
+                gen.liminalWorldShader = Shader.Find("Unlisted/LiminalWorldMap");
+                gen.wallMat = a24Mats.WallMat;
+                gen.carpetMat = a24Mats.CarpetMat;
+                gen.roofMat = a24Mats.RoofMat;
+                gen.concreteMat = a24Mats.ConcreteMat;
+                gen.doorWoodMat = a24Mats.DoorWoodMat;
+                gen.diffuserLitMat = a24Mats.DiffuserLitMat;
+                gen.diffuserDarkMat = a24Mats.DiffuserDarkMat;
+                gen.sofaFabricMat = a24Mats.SofaFabricMat;
+                gen.darkWoodMat = a24Mats.DarkWoodMat;
+                gen.agedMetalMat = a24Mats.AgedMetalMat;
+                gen.lampShadeMat = a24Mats.LampShadeMat;
+                gen.wetSignMat = a24Mats.WetSignMat;
                 gen.ballastHumClips = LoadOptionalAudioArray("Assets/Resources/Audio/Ambience/BallastHum");
                 gen.exitDraftClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/ExitDraft.ogg");
                 gen.relayClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/RelayClick.ogg");
                 gen.doorScreechClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/DoorScreech.ogg");
 
-                UnlistedHorrorDirector director = BuildHorrorDirectorAndStalker();
+                UnlistedHorrorDirector director = BuildHorrorDirectorAndStalker(out bool usingRealBacteriaGlb);
 
                 GameObject ctrlGo = new GameObject("BackroomsLevel0Controller");
                 BackroomsLevel0Controller ctrl = ctrlGo.AddComponent<BackroomsLevel0Controller>();
@@ -119,26 +117,17 @@ namespace Backrooms.Editor
                 ctrl.entityCatchScream = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/CatchScream.ogg");
                 ctrl.flashlightClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/FlashlightClick.ogg");
 
-                // Anchor a real baked lightmap on Boot.unity so URP NEVER strips LIGHTMAP_ON from Android shaders!
-                if (freshPrefabs[0] != null && freshPrefabs[0].lightmapColorTextures != null && freshPrefabs[0].lightmapColorTextures.Length > 0)
-                {
-                    LightmapSettings.lightmapsMode = LightmapsMode.NonDirectional;
-                    LightmapSettings.lightmaps = new[] { new LightmapData { lightmapColor = freshPrefabs[0].lightmapColorTextures[0] } };
-                }
-
                 EditorSceneManager.SaveScene(scene, ScenePath);
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
-                // 4) Strict T-108 Pre-Build Self-Tests!
-                RunT108AssertionsOrThrow(bakeSum, vhsUberMat, director);
+                RunT109AssertionsOrThrow(a24Mats, vhsUberMat, director);
 
-                Debug.Log("=== [T-108 PRE-BUILD VERIFICATION PASSED] ===");
-                Debug.Log($"  MacroChunks=10 (24x24m -> 144x144m 6x6 world) | TotalLightmaps={bakeSum.TotalLightmaps} | TotalBakeSeconds={bakeSum.TotalBakeSeconds:F1}s");
-                Debug.Log($"  SquareDiffusers={bakeSum.TotalDiffusers} (1.20x1.20m) | MaxAspectDelta={bakeSum.MaxDiffuserAspectDelta:F4}m | TotalNavMeshTris={bakeSum.TotalNavMeshTris}");
-                Debug.Log($"  AmbientZero={RenderSettings.ambientIntensity <= 0.0001f} | FogOff={!RenderSettings.fog} | Falloff=({urp.FalloffLog})");
-                Debug.Log($"  HorrorAI=READY (StalkerStartsActive={director.primaryEntity.gameObject.activeSelf}) | Occlusion={typeof(UnlistedAudioOcclusion).Name}");
+                Debug.Log("=== [T-109 PRE-BUILD VERIFICATION PASSED] ===");
+                Debug.Log($"  Engine=Continuous A24 (128x128m, 256x256 RGBA32 2-bounce lightmap, ZERO pop-in, y=0 NavMesh)");
+                Debug.Log($"  WorldShader={gen.liminalWorldShader?.name} | RealBacteriaGLB={usingRealBacteriaGlb}");
+                Debug.Log($"  AmbientZero={RenderSettings.ambientIntensity <= 0.0001f} | FogOff={!RenderSettings.fog}");
                 Debug.Log($"  AudioDiskMB={MeasureDirSizeMb("Assets/Resources/Audio"):F2} MB (budget <= 12.00 MB) | Footsteps={ctrl.footstepClips.Length}");
-                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name}) | AlwaysIncluded=YES");
+                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name})");
                 Debug.Log("=============================================");
 
                 BuildPlayerOptions options = new BuildPlayerOptions
@@ -167,63 +156,98 @@ namespace Backrooms.Editor
             }
         }
 
-        private static void RunT108AssertionsOrThrow(MacroChunkBuilder.BakeSummary bakeSum, Material vhsUberMat, UnlistedHorrorDirector director)
+        private static A24MaterialSet BuildA24Materials()
         {
-            if (bakeSum.Prefabs == null || bakeSum.Prefabs.Length != 10)
-                throw new Exception("[T-108 ASSERT] Expected exactly 10 Macro-Chunk prefabs!");
-            for (int i = 0; i < 10; i++)
+            Shader worldSh = Shader.Find("Unlisted/LiminalWorldMap");
+            if (worldSh == null)
+                throw new Exception("[T-109] Shader 'Unlisted/LiminalWorldMap' failed to compile or was not found!");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Universal Render Pipeline/Simple Lit");
+
+            Texture2D wallTex = LoadLiminalityTex("WallTexture_LVL0.png");
+            Texture2D wallNm = LoadLiminalityTex("WallTexture_NM_0.png");
+            Texture2D carpetTex = LoadLiminalityTex("backrooms_ground.png");
+            Texture2D carpetNm = LoadLiminalityTex("CarpetTexture_NM.png");
+            Texture2D roofTex = LoadLiminalityTex("RoofTexture.png");
+            Texture2D roofNm = LoadLiminalityTex("RoofTexture_MN.png");
+            Texture2D concTex = LoadLiminalityTex("enduit_004.png");
+            Texture2D doorTex = LoadLiminalityTex("Old_white_wooden_doort_BaseColor.png");
+            Texture2D doorNm = LoadLiminalityTex("Old_white_wooden_door_Normal.png");
+
+            A24MaterialSet s = new A24MaterialSet
             {
-                PrefabLightmapData p = bakeSum.Prefabs[i];
-                if (p == null) throw new Exception($"[T-108 ASSERT] Macro-Chunk prefab #{i + 1} is null!");
-                if (p.lightmapColorTextures == null || p.lightmapColorTextures.Length == 0)
-                    throw new Exception($"[T-108 ASSERT] {p.chunkId} has 0 baked lightmap textures!");
-                if (p.rendererEntries == null || p.rendererEntries.Length == 0)
-                    throw new Exception($"[T-108 ASSERT] {p.chunkId} has 0 PrefabLightmapData entries!");
-                if (p.navMeshData == null)
-                    throw new Exception($"[T-108 ASSERT] {p.chunkId} missing baked NavMeshData!");
-                foreach (Renderer r in p.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (r.sharedMaterial == null || r.sharedMaterial.shader == null || r.sharedMaterial.shader.name == "Hidden/InternalErrorShader")
-                        throw new Exception($"[T-108 ASSERT] Pink/missing material on {p.chunkId}/{r.name}!");
-                }
-            }
-
-            if (bakeSum.MaxDiffuserAspectDelta > 0.01f)
-                throw new Exception($"[T-108 ASSERT] Non-square ceiling diffuser detected (delta={bakeSum.MaxDiffuserAspectDelta:F4}m)!");
-            if (bakeSum.TotalNavMeshTris <= 0)
-                throw new Exception("[T-108 ASSERT] Total NavMesh triangles across chunks must be > 0!");
-            if (RenderSettings.ambientIntensity > 0.0001f || RenderSettings.fog)
-                throw new Exception("[T-108 ASSERT] ambientIntensity must be 0 and fog must be false!");
-            if (director == null || director.primaryEntity == null || director.primaryEntity.gameObject.activeSelf)
-                throw new Exception("[T-108 ASSERT] HorrorDirector invalid or Stalker_Entity started active!");
-            if (vhsUberMat == null || vhsUberMat.shader == null || vhsUberMat.shader.name != "Hidden/Unlisted/VhsUber")
-                throw new Exception("[T-108 ASSERT] M_UnlistedVhsUber.mat or Hidden/Unlisted/VhsUber missing!");
-            if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
-                throw new Exception("[T-108 ASSERT] com.unity.ugui must NOT be present in Packages/manifest.json!");
-            if (!File.ReadAllText("ProjectSettings/GraphicsSettings.asset").Contains("m_LightmapKeepPlain: 1"))
-                throw new Exception("[T-108 ASSERT] GraphicsSettings must keep LIGHTMAP_ON (m_LightmapKeepPlain: 1)!");
-
-            float audioMb = MeasureDirSizeMb("Assets/Resources/Audio");
-            if (audioMb > 12.0f)
-                throw new Exception($"[T-108 ASSERT] Audio disk budget exceeded: {audioMb:F2} MB > 12.0 MB!");
-
-            string[] archTexCheck = { "Assets/LiminalityPort/Textures/WallTexture_LVL0.png", "Assets/LiminalityPort/Textures/backrooms_ground.png" };
-            foreach (string tp in archTexCheck)
-            {
-                TextureImporter ti = AssetImporter.GetAtPath(tp) as TextureImporter;
-                if (ti != null && Mathf.Abs(ti.mipMapBias) > 0.001f)
-                    throw new Exception($"[T-108 ASSERT] {tp} mipMapBias={ti.mipMapBias} (must be 0.0f)!");
-            }
+                WallMat = MakeWorldMat("M_A24_Wall", worldSh, wallTex, wallNm, new Color(0.98f, 0.96f, 0.90f), 0.12f, 0.42f, 1.0f, 0.0f),
+                CarpetMat = MakeWorldMat("M_A24_Carpet", worldSh, carpetTex, carpetNm, new Color(0.96f, 0.95f, 0.90f), 0.08f, 0.36f, 0.0f, 0.0f),
+                RoofMat = MakeWorldMat("M_A24_Roof", worldSh, roofTex, roofNm, new Color(0.96f, 0.96f, 0.97f), 0.08f, 0.34f, 0.0f, 0.14f),
+                ConcreteMat = MakeWorldMat("M_A24_Concrete", worldSh, concTex, null, new Color(0.84f, 0.84f, 0.82f), 0.10f, 0f, 1.0f, 0.0f),
+                DoorWoodMat = MakeWorldMat("M_A24_Door", worldSh, doorTex, doorNm, new Color(0.92f, 0.90f, 0.86f), 0.18f, 0.38f, 1.0f, 0.0f),
+                DiffuserLitMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Lit.mat", unlit, new Color(0.985f, 0.960f, 0.865f, 1f)),
+                DiffuserDarkMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Dark.mat", unlit, new Color(0.08f, 0.08f, 0.07f, 1f)),
+                // Still Life retro furniture materials tinted directly over real Liminality surface grain!
+                SofaFabricMat = MakeWorldMat("M_A24_Sofa", worldSh, carpetTex, carpetNm, new Color(0.46f, 0.48f, 0.38f), 0.06f, 0.25f, 1.0f, 0.0f),
+                DarkWoodMat = MakeWorldMat("M_A24_Wood", worldSh, doorTex, doorNm, new Color(0.42f, 0.30f, 0.20f), 0.18f, 0.20f, 1.0f, 0.0f),
+                AgedMetalMat = MakeWorldMat("M_A24_Metal", worldSh, concTex, null, new Color(0.45f, 0.46f, 0.44f), 0.35f, 0f, 1.0f, 0.0f),
+                LampShadeMat = MakeWorldMat("M_A24_LampShade", worldSh, concTex, null, new Color(0.88f, 0.82f, 0.68f), 0.06f, 0f, 0.0f, 0.10f),
+                WetSignMat = MakeWorldMat("M_A24_WetSign", worldSh, concTex, null, new Color(0.82f, 0.70f, 0.18f), 0.22f, 0f, 0.0f, 0.0f)
+            };
+            AssetDatabase.SaveAssets();
+            return s;
         }
 
-        private static UnlistedHorrorDirector BuildHorrorDirectorAndStalker()
+        private static Texture2D LoadLiminalityTex(string name)
         {
-            Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit") ?? Shader.Find("Universal Render Pipeline/Lit");
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? simpleLit;
+            return AssetDatabase.LoadAssetAtPath<Texture2D>($"Assets/LiminalityPort/Textures/{name}");
+        }
 
+        private static Material MakeWorldMat(string name, Shader sh, Texture2D albedo, Texture2D normal, Color tint, float smooth, float bump, float verticalAo, float ceilLift)
+        {
+            string path = $"{A24MatsDir}/{name}.mat";
+            Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m == null) m = new Material(sh);
+            else m.shader = sh;
+            m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Smoothness", smooth);
+            m.SetFloat("_WallHeightRef", A24WorldPlan.StdCeilingY);
+            m.SetFloat("_UseVerticalAO", verticalAo);
+            m.SetFloat("_CeilingLift", ceilLift);
+            if (albedo != null) m.SetTexture("_BaseMap", albedo);
+            if (normal != null)
+            {
+                m.SetTexture("_BumpMap", normal);
+                m.SetFloat("_BumpScale", bump);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            else
+            {
+                m.DisableKeyword("_NORMALMAP");
+            }
+            m.enableInstancing = false;
+            SaveMat(m, path);
+            return m;
+        }
+
+        private static void RunT109AssertionsOrThrow(A24MaterialSet mats, Material vhsUberMat, UnlistedHorrorDirector director)
+        {
+            if (mats.WallMat == null || mats.CarpetMat == null || mats.RoofMat == null || mats.WallMat.shader.name != "Unlisted/LiminalWorldMap")
+                throw new Exception("[T-109 ASSERT] Core A24 LiminalWorldMap materials missing!");
+            if (RenderSettings.ambientIntensity > 0.0001f || RenderSettings.fog)
+                throw new Exception("[T-109 ASSERT] ambientIntensity must be 0 and fog must be false!");
+            if (director == null || director.primaryEntity == null || director.primaryEntity.gameObject.activeSelf)
+                throw new Exception("[T-109 ASSERT] HorrorDirector invalid or Stalker_Entity started active!");
+            if (vhsUberMat == null || vhsUberMat.shader == null || vhsUberMat.shader.name != "Hidden/Unlisted/VhsUber")
+                throw new Exception("[T-109 ASSERT] M_UnlistedVhsUber.mat missing!");
+            if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
+                throw new Exception("[T-109 ASSERT] com.unity.ugui must NOT be present!");
+            float audioMb = MeasureDirSizeMb("Assets/Resources/Audio");
+            if (audioMb > 12.0f)
+                throw new Exception($"[T-109 ASSERT] Audio disk budget exceeded: {audioMb:F2} MB > 12.0 MB!");
+        }
+
+        private static UnlistedHorrorDirector BuildHorrorDirectorAndStalker(out bool usingRealGlb)
+        {
+            usingRealGlb = false;
+            Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit") ?? Shader.Find("Universal Render Pipeline/Lit");
             Directory.CreateDirectory("Assets/LiminalityPort/Materials");
-            Material bodyMat = GetOrCreateSimpleMat("Assets/LiminalityPort/Materials/M_Stalker_Void.mat", simpleLit, new Color(0.035f, 0.035f, 0.032f, 1f), 0.05f);
-            Material eyeMat = GetOrCreateUnlitMat("Assets/LiminalityPort/Materials/M_Stalker_Eyes.mat", unlit, new Color(0.78f, 0.77f, 0.69f, 1f));
+            Material wireMat = GetOrCreateSimpleMat("Assets/LiminalityPort/Materials/M_Stalker_Wire.mat", simpleLit, new Color(0.025f, 0.025f, 0.022f, 1f), 0.04f);
 
             GameObject dirGo = new GameObject("UnlistedHorrorDirector");
             UnlistedHorrorDirector director = dirGo.AddComponent<UnlistedHorrorDirector>();
@@ -233,43 +257,127 @@ namespace Backrooms.Editor
 
             NavMeshAgent agent = entity.AddComponent<NavMeshAgent>();
             agent.radius = 0.45f;
-            agent.height = 2.25f;
-            agent.baseOffset = 0f;
+            agent.height = 2.65f;
+            agent.baseOffset = 0f; // STRICT y=0 grounded onto continuous NavMesh!
             agent.speed = 2.0f;
-            agent.angularSpeed = 260f;
-            agent.acceleration = 10f;
+            agent.angularSpeed = 280f;
+            agent.acceleration = 12f;
             agent.stoppingDistance = 0.6f;
 
-            CreateStalkerPart(PrimitiveType.Capsule, "Torso", entity.transform, new Vector3(0f, 1.32f, 0f), Vector3.zero, new Vector3(0.42f, 0.56f, 0.28f), bodyMat);
-            CreateStalkerPart(PrimitiveType.Capsule, "LegL", entity.transform, new Vector3(-0.14f, 0.48f, 0f), Vector3.zero, new Vector3(0.14f, 0.50f, 0.14f), bodyMat);
-            CreateStalkerPart(PrimitiveType.Capsule, "LegR", entity.transform, new Vector3(0.14f, 0.48f, 0f), Vector3.zero, new Vector3(0.14f, 0.50f, 0.14f), bodyMat);
-            CreateStalkerPart(PrimitiveType.Capsule, "ArmL", entity.transform, new Vector3(-0.30f, 1.08f, 0.04f), new Vector3(8f, 0f, 5f), new Vector3(0.10f, 0.56f, 0.10f), bodyMat);
-            CreateStalkerPart(PrimitiveType.Capsule, "ArmR", entity.transform, new Vector3(0.30f, 1.08f, 0.04f), new Vector3(8f, 0f, -5f), new Vector3(0.10f, 0.56f, 0.10f), bodyMat);
-
-            GameObject headPivot = new GameObject("HeadPivot");
-            headPivot.transform.SetParent(entity.transform, false);
-            headPivot.transform.localPosition = new Vector3(0f, 1.92f, 0.04f);
-            CreateStalkerPart(PrimitiveType.Sphere, "Head", headPivot.transform, new Vector3(0f, 0.14f, 0f), Vector3.zero, new Vector3(0.28f, 0.36f, 0.28f), bodyMat);
-            CreateStalkerPart(PrimitiveType.Sphere, "EyeL", headPivot.transform, new Vector3(-0.06f, 0.17f, 0.125f), Vector3.zero, new Vector3(0.032f, 0.022f, 0.02f), eyeMat);
-            CreateStalkerPart(PrimitiveType.Sphere, "EyeR", headPivot.transform, new Vector3(0.06f, 0.17f, 0.125f), Vector3.zero, new Vector3(0.032f, 0.022f, 0.02f), eyeMat);
-
             UnlistedEntityAI ai = entity.AddComponent<UnlistedEntityAI>();
-            ai.headPivot = headPivot.transform;
+
+            // Auto-hook Speed12 CC-BY Bacteria.glb if Shan dropped it in Assets/Resources/Models/Entity/Bacteria.glb!
+            GameObject glbPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BacteriaGlbPath);
+            if (glbPrefab != null)
+            {
+                GameObject model = (GameObject)PrefabUtility.InstantiatePrefab(glbPrefab, entity.transform);
+                model.name = "Bacteria_GLB_Model";
+                NormalizeModelHeightGrounded(model, 2.55f);
+                foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
+                {
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                }
+                ai.headPivot = model.transform;
+                usingRealGlb = true;
+                Debug.Log("[T-109][Entity] Hooked real Bacteria.glb (CC-BY Speed12) normalized to 2.55m grounded at y=0!");
+            }
+            else
+            {
+                // Tall 2.65m gaunt asymmetrical wire-tendril horror rig (replaces cute bowling-pin pawn!)
+                BuildWireTendrilRig(entity.transform, wireMat, ai);
+            }
+
             director.primaryEntity = ai;
             entity.SetActive(false);
             return director;
         }
 
-        private static void CreateStalkerPart(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 localEuler, Vector3 localScale, Material mat)
+        private static void NormalizeModelHeightGrounded(GameObject model, float targetHeight)
         {
-            GameObject go = GameObject.CreatePrimitive(type);
+            model.transform.localPosition = Vector3.zero;
+            model.transform.localRotation = Quaternion.identity;
+            model.transform.localScale = Vector3.one;
+            Renderer[] rends = model.GetComponentsInChildren<Renderer>(true);
+            if (rends == null || rends.Length == 0) return;
+
+            Bounds b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+            float h = Mathf.Max(0.05f, b.size.y);
+            float s = targetHeight / h;
+            model.transform.localScale = Vector3.one * s;
+
+            b = rends[0].bounds;
+            for (int i = 1; i < rends.Length; i++) b.Encapsulate(rends[i].bounds);
+            model.transform.localPosition += new Vector3(0f, -b.min.y, 0f);
+        }
+
+        private static void BuildWireTendrilRig(Transform root, Material mat, UnlistedEntityAI ai)
+        {
+            // Bowed spindly legs anchored strictly at y = 0 -> hip y = 1.24m
+            Transform legL = MakePivot("LegLPivot", root, new Vector3(-0.16f, 1.24f, 0f));
+            AddStrut(legL, "ThighL", new Vector3(-0.04f, -0.32f, 0.05f), new Vector3(-14f, 0f, 6f), new Vector3(0.055f, 0.36f, 0.055f), mat);
+            AddStrut(legL, "ShinL", new Vector3(-0.06f, -0.92f, -0.02f), new Vector3(12f, 0f, -4f), new Vector3(0.042f, 0.38f, 0.042f), mat);
+
+            Transform legR = MakePivot("LegRPivot", root, new Vector3(0.16f, 1.24f, 0f));
+            AddStrut(legR, "ThighR", new Vector3(0.05f, -0.30f, -0.04f), new Vector3(10f, 0f, -8f), new Vector3(0.055f, 0.36f, 0.055f), mat);
+            AddStrut(legR, "ShinR", new Vector3(0.07f, -0.92f, 0.03f), new Vector3(-10f, 0f, 5f), new Vector3(0.042f, 0.38f, 0.042f), mat);
+
+            // Crooked twisted ribcage torso (1.24m -> 2.25m)
+            Transform torso = MakePivot("TorsoPivot", root, new Vector3(0f, 1.24f, 0f));
+            AddStrut(torso, "SpineA", new Vector3(0f, 0.28f, 0.03f), new Vector3(14f, 0f, -6f), new Vector3(0.06f, 0.32f, 0.05f), mat);
+            AddStrut(torso, "SpineB", new Vector3(0.04f, 0.72f, 0.09f), new Vector3(22f, 0f, 8f), new Vector3(0.055f, 0.30f, 0.05f), mat);
+            // Asymmetric wire rib hoops / tendrils jutting eerily outward
+            AddStrut(torso, "RibL1", new Vector3(-0.18f, 0.56f, 0.04f), new Vector3(0f, 18f, 74f), new Vector3(0.032f, 0.24f, 0.032f), mat);
+            AddStrut(torso, "RibR1", new Vector3(0.20f, 0.62f, 0.06f), new Vector3(12f, -20f, -70f), new Vector3(0.032f, 0.26f, 0.032f), mat);
+            AddStrut(torso, "RibL2", new Vector3(-0.14f, 0.42f, 0.0f), new Vector3(-10f, 10f, 80f), new Vector3(0.028f, 0.20f, 0.028f), mat);
+            AddStrut(torso, "RibR2", new Vector3(0.16f, 0.46f, 0.02f), new Vector3(6f, -15f, -78f), new Vector3(0.028f, 0.21f, 0.028f), mat);
+            AddStrut(torso, "ShoulderBar", new Vector3(0.02f, 0.86f, 0.08f), new Vector3(0f, 0f, 82f), new Vector3(0.045f, 0.36f, 0.045f), mat);
+
+            // Long dragging asymmetric arms nearly sweeping the carpet!
+            Transform armL = MakePivot("ArmLPivot", torso, new Vector3(-0.32f, 0.84f, 0.06f));
+            AddStrut(armL, "UpperArmL", new Vector3(-0.08f, -0.34f, 0.05f), new Vector3(-16f, 0f, 12f), new Vector3(0.038f, 0.38f, 0.038f), mat);
+            AddStrut(armL, "ForeArmL", new Vector3(-0.14f, -0.88f, 0.14f), new Vector3(-22f, 0f, 4f), new Vector3(0.028f, 0.44f, 0.028f), mat);
+            AddStrut(armL, "ClawL", new Vector3(-0.15f, -1.24f, 0.22f), new Vector3(-34f, 10f, -8f), new Vector3(0.022f, 0.18f, 0.022f), mat);
+
+            Transform armR = MakePivot("ArmRPivot", torso, new Vector3(0.34f, 0.82f, 0.08f));
+            AddStrut(armR, "UpperArmR", new Vector3(0.09f, -0.36f, 0.02f), new Vector3(-8f, 0f, -16f), new Vector3(0.038f, 0.40f, 0.038f), mat);
+            AddStrut(armR, "ForeArmR", new Vector3(0.15f, -0.92f, 0.12f), new Vector3(-26f, 0f, -6f), new Vector3(0.028f, 0.46f, 0.028f), mat);
+            AddStrut(armR, "ClawR", new Vector3(0.14f, -1.30f, 0.22f), new Vector3(-40f, -8f, 10f), new Vector3(0.022f, 0.20f, 0.022f), mat);
+
+            // Jagged wire-cluster head reaching ~2.65m height (ZERO round cute sphere!)
+            Transform head = MakePivot("HeadPivot", torso, new Vector3(0.03f, 0.96f, 0.12f));
+            AddStrut(head, "Neck", new Vector3(0f, 0.10f, 0.04f), new Vector3(24f, 0f, -8f), new Vector3(0.038f, 0.14f, 0.038f), mat);
+            AddStrut(head, "CrownL", new Vector3(-0.08f, 0.28f, 0.02f), new Vector3(-12f, 20f, 24f), new Vector3(0.032f, 0.22f, 0.032f), mat);
+            AddStrut(head, "CrownR", new Vector3(0.09f, 0.30f, -0.02f), new Vector3(14f, -15f, -28f), new Vector3(0.030f, 0.24f, 0.030f), mat);
+            AddStrut(head, "CrownC", new Vector3(0.01f, 0.34f, 0.08f), new Vector3(26f, 0f, 6f), new Vector3(0.038f, 0.20f, 0.038f), mat);
+
+            ai.legLPivot = legL;
+            ai.legRPivot = legR;
+            ai.torsoPivot = torso;
+            ai.armLPivot = armL;
+            ai.armRPivot = armR;
+            ai.headPivot = head;
+        }
+
+        private static Transform MakePivot(string name, Transform parent, Vector3 localPos)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            return go.transform;
+        }
+
+        private static void AddStrut(Transform parent, string name, Vector3 pos, Vector3 euler, Vector3 scale, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
             Collider col = go.GetComponent<Collider>();
             if (col != null) UnityEngine.Object.DestroyImmediate(col);
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localEulerAngles = localEuler;
-            go.transform.localScale = localScale;
+            go.transform.localPosition = pos;
+            go.transform.localEulerAngles = euler;
+            go.transform.localScale = scale;
             Renderer r = go.GetComponent<Renderer>();
             r.sharedMaterial = mat;
             r.shadowCastingMode = ShadowCastingMode.Off;
@@ -287,7 +395,7 @@ namespace Backrooms.Editor
             return m;
         }
 
-        private static Material GetOrCreateUnlitMat(string path, Shader sh, Color color)
+        private static Material MakeUnlitMat(string path, Shader sh, Color color)
         {
             Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (m == null) m = new Material(sh);
@@ -380,42 +488,11 @@ namespace Backrooms.Editor
             }
         }
 
-        private static void ConfigureLightmapShaderStripping()
-        {
-            // CRITICAL for runtime PrefabLightmapData: Boot.unity starts empty, so force Custom lightmap
-            // stripping to KEEP LIGHTMAP_ON (NonDirectional / Plain + DirCombined + ShadowMask)!
-            UnityEngine.Object[] gsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
-            if (gsAssets == null || gsAssets.Length == 0) return;
-            SerializedObject so = new SerializedObject(gsAssets[0]);
-            SetSerializedInt(so, "m_LightmapStripping", 1); // Custom
-            SetSerializedBool(so, "m_LightmapKeepPlain", true);
-            SetSerializedBool(so, "m_LightmapKeepDirCombined", true);
-            SetSerializedBool(so, "m_LightmapKeepShadowMask", true);
-            SetSerializedBool(so, "m_LightmapKeepDynamicPlain", false);
-            SetSerializedBool(so, "m_LightmapKeepDynamicDirCombined", false);
-            SetSerializedBool(so, "m_LightmapKeepSubtractive", false);
-            so.ApplyModifiedPropertiesWithoutUndo();
-            EditorUtility.SetDirty(gsAssets[0]);
-            AssetDatabase.SaveAssets();
-            Debug.Log("[T-108][Graphics] Locked Custom Lightmap Stripping: KeepPlain=1 (LIGHTMAP_ON), KeepDirCombined=1, KeepShadowMask=1.");
-        }
-
-        private static void SetSerializedInt(SerializedObject so, string prop, int val)
-        {
-            SerializedProperty p = so.FindProperty(prop);
-            if (p != null) p.intValue = val;
-        }
-
-        private static void SetSerializedBool(SerializedObject so, string prop, bool val)
-        {
-            SerializedProperty p = so.FindProperty(prop);
-            if (p != null) p.boolValue = val;
-        }
-
         private static void EnsureAlwaysIncludedShaders()
         {
             string[] shaderNames =
             {
+                "Unlisted/LiminalWorldMap",
                 "Universal Render Pipeline/Simple Lit",
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
@@ -451,7 +528,7 @@ namespace Backrooms.Editor
         private static Material BuildVhsUberMaterial(string path)
         {
             Shader sh = Shader.Find("Hidden/Unlisted/VhsUber");
-            if (sh == null) throw new Exception("[T-108] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
+            if (sh == null) throw new Exception("[T-109] Shader 'Hidden/Unlisted/VhsUber' failed to compile or was not found!");
             Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (mat == null) mat = new Material(sh);
             mat.shader = sh;
