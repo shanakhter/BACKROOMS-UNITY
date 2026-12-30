@@ -174,8 +174,8 @@ namespace Backrooms.Editor
                 WallMat = MakeWorldMat("M_A24_Wall", worldSh, wallTex, wallNm, new Color(0.98f, 0.96f, 0.90f), 0.12f, 0.42f, 1.0f, 0.0f),
                 CarpetMat = MakeWorldMat("M_A24_Carpet", worldSh, carpetTex, carpetNm, new Color(0.96f, 0.95f, 0.90f), 0.08f, 0.36f, 0.0f, 0.0f),
                 RoofMat = MakeWorldMat("M_A24_Roof", worldSh, roofTex, roofNm, new Color(0.96f, 0.96f, 0.97f), 0.08f, 0.34f, 0.0f, 0.14f),
-                ConcreteMat = MakeWorldMat("M_A24_Concrete", worldSh, concTex, null, new Color(0.84f, 0.84f, 0.82f), 0.10f, 0f, 1.0f, 0.0f),
-                DoorWoodMat = MakeWorldMat("M_A24_Door", worldSh, doorTex, doorNm, new Color(0.92f, 0.90f, 0.86f), 0.18f, 0.38f, 1.0f, 0.0f),
+                DoorWoodMat = MakeWorldMat("M_A24_Door", worldSh, doorTex, null, new Color(0.90f, 0.89f, 0.85f), 0.14f, 0.0f, 1.0f, 0.0f),
+                ConcreteMat = MakeWorldMat("M_A24_Concrete", worldSh, concTex, null, new Color(0.58f, 0.59f, 0.57f), 0.06f, 0f, 1.0f, 0.0f),
                 DiffuserLitMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Lit.mat", unlit, new Color(0.985f, 0.960f, 0.865f, 1f)),
                 DiffuserDarkMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Dark.mat", unlit, new Color(0.08f, 0.08f, 0.07f, 1f))
             };
@@ -314,15 +314,25 @@ namespace Backrooms.Editor
                     r.sharedMaterials = outMats;
                 }
 
-                Vector3 normSize = NormalizeModelHeightGrounded(model, 2.55f);
                 // Hook real 47-joint Blender rig bones additively (skipping mesh-wrapper nodes like Head_47!)
-                ai.torsoPivot = FindBoneByContains(model.transform, "chest") ?? FindBoneByContains(model.transform, "hip");
-                ai.headPivot = FindBoneByContains(model.transform, "head") ?? FindBoneByContains(model.transform, "neck") ?? model.transform;
-                ai.armLPivot = FindBoneByContains(model.transform, "shoulder l");
-                ai.armRPivot = FindBoneByContains(model.transform, "shoulder r");
+                Transform hipBone = FindBoneByContains(model.transform, "hip");
+                Transform chestBone = FindBoneByContains(model.transform, "chest");
+                Transform shoulderL = FindBoneByContains(model.transform, "shoulder l");
+                Transform shoulderR = FindBoneByContains(model.transform, "shoulder r");
+                Transform headBone = FindBoneByContains(model.transform, "head") ?? FindBoneByContains(model.transform, "neck");
+
+                // CRITICAL T-109c FIX: Automatically stand Sketchfab model UPRIGHT onto +Y and facing +Z
+                // using real bone spine (hip -> chest) and shoulder axis (shoulderR - shoulderL),
+                // so it NEVER lies sideways on the carpet or crab-walks!
+                Vector3 normSize = AlignAndNormalizeModelUpright(model, entity.transform, 2.55f, hipBone, chestBone, shoulderL, shoulderR, out string orientLog);
+
+                ai.torsoPivot = chestBone ?? hipBone;
+                ai.headPivot = headBone;
+                ai.armLPivot = shoulderL;
+                ai.armRPivot = shoulderR;
                 ai.isFullModelGlb = true;
                 usingRealGlb = true;
-                Debug.Log($"[T-109b][Entity] Hooked Bacteria.glb -> renderers={rends.Length} tris={totalTris} mats={matCount} hasTex={hasTex} normSize={normSize} torso={(ai.torsoPivot != null ? ai.torsoPivot.name : "null")} head={(ai.headPivot != null ? ai.headPivot.name : "null")} armL={(ai.armLPivot != null ? ai.armLPivot.name : "null")} armR={(ai.armRPivot != null ? ai.armRPivot.name : "null")}");
+                Debug.Log($"[T-109c][Entity] Hooked Bacteria.glb -> renderers={rends.Length} tris={totalTris} mats={matCount} hasTex={hasTex} normSize={normSize} {orientLog}");
             }
             else
             {
@@ -336,16 +346,75 @@ namespace Backrooms.Editor
             return director;
         }
 
-        private static Vector3 NormalizeModelHeightGrounded(GameObject model, float targetHeight)
+        private static Vector3 AlignAndNormalizeModelUpright(
+            GameObject model, Transform entityRoot, float targetHeight,
+            Transform hipBone, Transform chestBone, Transform shoulderL, Transform shoulderR,
+            out string orientLog)
         {
             model.transform.localPosition = Vector3.zero;
-            model.transform.localRotation = Quaternion.identity;
             model.transform.localScale = Vector3.one;
+            // Preserve glTF prefab root rotation initially, then measure true spine vector!
+            Quaternion initialRot = model.transform.rotation;
+            string method = "none";
 
-            // Compute exact local bounds directly from Mesh/SkinnedMesh vertices (immune to empty armature/camera offsets!)
+            // Step 1: Stand spine UPRIGHT along entity +Y
+            Vector3 rawSpine = Vector3.up;
+            if (hipBone != null && chestBone != null && (chestBone.position - hipBone.position).sqrMagnitude > 0.0001f)
+            {
+                rawSpine = (chestBone.position - hipBone.position).normalized;
+                method = "hip->chest";
+            }
+            else
+            {
+                // Fallback: align longest mesh axis upright if skeleton names missing
+                Bounds rawB = ComputeEntitySpaceBounds(model, entityRoot);
+                if (rawB.size.x > rawB.size.y && rawB.size.x >= rawB.size.z) { rawSpine = Vector3.right; method = "axisX"; }
+                else if (rawB.size.z > rawB.size.y && rawB.size.z >= rawB.size.x) { rawSpine = Vector3.forward; method = "axisZ"; }
+                else { rawSpine = Vector3.up; method = "axisY"; }
+            }
+
+            if (Vector3.Dot(rawSpine, Vector3.up) < 0.96f)
+            {
+                Quaternion standUp = Quaternion.FromToRotation(rawSpine, Vector3.up);
+                model.transform.rotation = standUp * model.transform.rotation;
+            }
+
+            // Step 2: Face straight forward (+Z) perpendicular to shoulder line so monster NEVER crab-walks!
+            float yawFix = 0f;
+            if (shoulderL != null && shoulderR != null)
+            {
+                Vector3 lr = shoulderR.position - shoulderL.position;
+                lr.y = 0f;
+                if (lr.sqrMagnitude > 0.0001f)
+                {
+                    Vector3 fwd = Vector3.Cross(lr.normalized, Vector3.up); // LH: right x up = forward
+                    yawFix = Vector3.SignedAngle(fwd, Vector3.forward, Vector3.up);
+                    model.transform.rotation = Quaternion.Euler(0f, yawFix, 0f) * model.transform.rotation;
+                }
+            }
+
+            // Step 3: Scale strictly by upright vertical height (2.55m) and plant feet flat at y = 0.00m!
+            Bounds b = ComputeEntitySpaceBounds(model, entityRoot);
+            if (b.size.y < 0.05f)
+            {
+                orientLog = $"method={method} initRot={initialRot.eulerAngles} rawSpine={rawSpine} EMPTY_BOUNDS";
+                return Vector3.zero;
+            }
+
+            float s = targetHeight / Mathf.Clamp(b.size.y, 0.05f, 200f);
+            model.transform.localScale = Vector3.one * s;
+            Bounds scaledB = ComputeEntitySpaceBounds(model, entityRoot);
+            model.transform.localPosition = new Vector3(-scaledB.center.x, -scaledB.min.y, -scaledB.center.z);
+            Bounds finalB = ComputeEntitySpaceBounds(model, entityRoot);
+            orientLog = $"method={method} initRot={initialRot.eulerAngles} rawSpine={rawSpine} yawFix={yawFix:F1} finalMinY={finalB.min.y:F3} finalMaxY={finalB.max.y:F3}";
+            return finalB.size;
+        }
+
+        private static Bounds ComputeEntitySpaceBounds(GameObject model, Transform entityRoot)
+        {
             bool hasBounds = false;
             Bounds combined = default;
-            Matrix4x4 invRoot = model.transform.worldToLocalMatrix;
+            Matrix4x4 invRoot = entityRoot.worldToLocalMatrix;
 
             foreach (MeshFilter mf in model.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -357,15 +426,7 @@ namespace Backrooms.Editor
                 if (smr.sharedMesh == null) continue;
                 EncapsulateTransformedBounds(ref combined, ref hasBounds, smr.sharedMesh.bounds, invRoot * smr.transform.localToWorldMatrix);
             }
-
-            if (!hasBounds) return Vector3.zero;
-
-            float h = Mathf.Clamp(combined.size.y, 0.05f, 200f);
-            float s = targetHeight / h;
-            model.transform.localScale = Vector3.one * s;
-            Vector3 shift = new Vector3(-combined.center.x * s, -combined.min.y * s, -combined.center.z * s);
-            model.transform.localPosition = shift;
-            return combined.size * s;
+            return combined;
         }
 
         private static Transform FindBoneByContains(Transform root, string needle)

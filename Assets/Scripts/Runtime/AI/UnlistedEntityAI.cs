@@ -477,24 +477,24 @@ namespace Backrooms.Runtime.AI
             if (torsoPivot != null)
             {
                 // Uncanny crooked stop-motion lean + jerky breathing twitch (additive over bone rest pose!)
-                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 10f : 4f) : (Blackboard.playerVisibleNow ? 18f : 11f);
-                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * (isFullModelGlb ? 5.5f : 4.5f));
-                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (Blackboard.playerShiningTorchOnMe ? 9f : 5.5f);
+                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 6f : 2.5f) : (Blackboard.playerVisibleNow ? 18f : 11f);
+                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * (isFullModelGlb ? 3.5f : 4.5f));
+                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (isFullModelGlb ? (Blackboard.playerShiningTorchOnMe ? 5f : 3f) : (Blackboard.playerShiningTorchOnMe ? 9f : 5.5f));
                 torsoPivot.localRotation = _torsoRestRot * Quaternion.Euler(leanFwd + lunge, 0f, tilt);
             }
 
             if (legLPivot != null && legRPivot != null)
             {
-                float stride = speedRatio * (isFullModelGlb ? 18f : 24f);
+                float stride = speedRatio * (isFullModelGlb ? 14f : 24f);
                 legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * stride, 0f, isFullModelGlb ? 0f : -4f);
                 legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * stride * 0.85f, 0f, isFullModelGlb ? 0f : 5f);
             }
 
             if (armLPivot != null && armRPivot != null)
             {
-                float swing = speedRatio * (isFullModelGlb ? 14f : 18f) + (Blackboard.playerVisibleNow ? 12f : 0f);
-                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * swing, 0f, Mathf.Cos(_swayPhase * 1.7f) * 6f);
-                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -Mathf.Cos(_swayPhase * 1.3f) * 6f);
+                float swing = speedRatio * (isFullModelGlb ? 8f : 18f) + (Blackboard.playerVisibleNow ? 6f : 0f);
+                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * swing, 0f, Mathf.Cos(_swayPhase * 1.7f) * (isFullModelGlb ? 4f : 6f));
+                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -Mathf.Cos(_swayPhase * 1.3f) * (isFullModelGlb ? 4f : 6f));
             }
 
             if (headPivot != null)

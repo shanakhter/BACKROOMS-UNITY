@@ -286,14 +286,14 @@ namespace Backrooms.Runtime.World.A24
             plan.cellOpen[startSeedIdx] = true;
             HealDisconnectedComponents(plan, startSeedIdx, ref rng);
 
-            // 5) Spawn & Concrete Exit Vestibule at max BFS distance
+            // 5) Spawn & hidden Concrete Exit Vestibule at max BFS distance WITH NO straight line-of-sight from spawn!
             int farA = FindFarthestOpenCell(plan, startSeedIdx, out _);
-            int farB = FindFarthestOpenCell(plan, farA, out int[] distFromSpawn);
             plan.spawnCellX = farA % A24WorldPlan.GridSize;
             plan.spawnCellZ = farA / A24WorldPlan.GridSize;
             plan.cellZoneDark[farA] = false;
             plan.spawnWorldPos = A24WorldPlan.CellCenterToWorld(plan.spawnCellX, plan.spawnCellZ) + new Vector3(0f, 1.0f, 0f);
 
+            int farB = FindHiddenFarExitCell(plan, farA, out int[] distFromSpawn);
             plan.exitCellX = Mathf.Clamp(farB % A24WorldPlan.GridSize, 4, A24WorldPlan.GridSize - 5);
             plan.exitCellZ = Mathf.Clamp(farB / A24WorldPlan.GridSize, 4, A24WorldPlan.GridSize - 5);
             plan.exitGraphSteps = distFromSpawn[farB];
@@ -403,20 +403,15 @@ namespace Backrooms.Runtime.World.A24
                 if (plan.IsOpen(ex + Dx[d], ez + Dz[d])) { bestDir = d; break; }
             plan.exitFacingDir = bestDir;
 
-            for (int dz = -1; dz <= 1; dz++)
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    int x = ex + dx, z = ez + dz;
-                    if (x <= 1 || x >= A24WorldPlan.GridSize - 2 || z <= 1 || z >= A24WorldPlan.GridSize - 2) continue;
-                    int idx = A24WorldPlan.Idx(x, z);
-                    plan.cellOpen[idx] = true;
-                    plan.cellConcrete[idx] = true;
-                    plan.cellZoneDark[idx] = false;
-                    plan.cellCeilY[idx] = A24WorldPlan.StdCeilingY;
-                }
+            // Compact single-bay concrete doorway pocket (no giant 6x6m concrete beacon visible from across the map!)
+            int idx = A24WorldPlan.Idx(ex, ez);
+            plan.cellOpen[idx] = true;
+            plan.cellConcrete[idx] = true;
+            plan.cellZoneDark[idx] = false;
+            plan.cellCeilY[idx] = A24WorldPlan.StdCeilingY;
 
             Vector3 c = A24WorldPlan.CellCenterToWorld(ex, ez);
-            float backOff = 1.65f;
+            float backOff = 0.85f;
             if (bestDir == 0) { plan.exitDoorWorldPos = c + new Vector3(0f, 0f, -backOff); plan.exitDoorYawDeg = 0f; }
             else if (bestDir == 1) { plan.exitDoorWorldPos = c + new Vector3(-backOff, 0f, 0f); plan.exitDoorYawDeg = 90f; }
             else if (bestDir == 2) { plan.exitDoorWorldPos = c + new Vector3(0f, 0f, backOff); plan.exitDoorYawDeg = 180f; }
@@ -680,6 +675,56 @@ namespace Backrooms.Runtime.World.A24
             return far;
         }
 
+        private static int FindHiddenFarExitCell(A24WorldPlan plan, int spawnIdx, out int[] dist)
+        {
+            int fallbackFar = FindFarthestOpenCell(plan, spawnIdx, out dist);
+            int sx = spawnIdx % A24WorldPlan.GridSize;
+            int sz = spawnIdx / A24WorldPlan.GridSize;
+
+            int bestCell = -1;
+            float bestScore = -1f;
+            for (int z = 4; z < A24WorldPlan.GridSize - 4; z++)
+            {
+                for (int x = 4; x < A24WorldPlan.GridSize - 4; x++)
+                {
+                    int idx = A24WorldPlan.Idx(x, z);
+                    if (!plan.cellOpen[idx] || dist[idx] < 0) continue;
+
+                    // Strongly prefer tucked-away corner cells with NO straight sightline from spawn!
+                    bool hidden = HasGridWallBlocking(plan, sx, sz, x, z);
+                    float euclid = Mathf.Sqrt((x - sx) * (x - sx) + (z - sz) * (z - sz)) * A24WorldPlan.CellSize;
+                    int openNeighbors = 0;
+                    for (int d = 0; d < 4; d++) if (plan.IsOpen(x + Dx[d], z + Dz[d])) openNeighbors++;
+                    float alcoveBonus = openNeighbors <= 2 ? 12f : 0f;
+                    float score = dist[idx] * 2.0f + euclid * 0.65f + (hidden ? 60f : -80f) + alcoveBonus;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestCell = idx;
+                    }
+                }
+            }
+            return bestCell >= 0 ? bestCell : fallbackFar;
+        }
+
+        private static bool HasGridWallBlocking(A24WorldPlan plan, int x0, int z0, int x1, int z1)
+        {
+            int dx = Mathf.Abs(x1 - x0);
+            int dz = Mathf.Abs(z1 - z0);
+            int sx = x0 < x1 ? 1 : -1;
+            int sz = z0 < z1 ? 1 : -1;
+            int err = dx - dz;
+            int cx = x0, cz = z0;
+            while (cx != x1 || cz != z1)
+            {
+                if (!plan.IsOpen(cx, cz)) return true;
+                int e2 = err * 2;
+                if (e2 > -dz) { err -= dz; cx += sx; }
+                if (e2 < dx) { err += dx; cz += sz; }
+            }
+            return false;
+        }
+
         private static void ComputeReachabilityMetrics(A24WorldPlan plan)
         {
             bool[] vis = BfsVisited(plan, A24WorldPlan.Idx(plan.spawnCellX, plan.spawnCellZ));
@@ -714,8 +759,8 @@ namespace Backrooms.Runtime.World.A24
                     throw new Exception($"[T-109b ASSERT] Seed {seed} unreachable cells: {a.reachableCellCount}/{a.openCellCount}");
                 if (a.perimeterLeakCount != 0)
                     throw new Exception($"[T-109b ASSERT] Seed {seed} perimeter leaks={a.perimeterLeakCount}");
-                if (a.exitDirectDistance < 35f)
-                    throw new Exception($"[T-109b ASSERT] Seed {seed} exit too close: {a.exitDirectDistance:F1}m");
+                if (a.exitDirectDistance < 45f)
+                    throw new Exception($"[T-109c ASSERT] Seed {seed} exit too close: {a.exitDirectDistance:F1}m");
                 if (a.lights.Count < 20)
                     throw new Exception($"[T-109b ASSERT] Seed {seed} too few lights: {a.lights.Count}");
 

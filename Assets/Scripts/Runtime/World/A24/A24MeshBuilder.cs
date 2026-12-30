@@ -214,12 +214,12 @@ namespace Backrooms.Runtime.World.A24
                 }
             }
 
-            // Concrete Exit Vestibule frame + real Old_white_wooden_door!
+            // Concrete Exit Vestibule frame + clean cropped Old_white_wooden_door panel (zero bottom hardware atlas bleed!)
             Quaternion doorRot = Quaternion.Euler(0f, plan.exitDoorYawDeg, 0f);
             Vector3 doorFrameCenter = plan.exitDoorWorldPos;
-            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(-0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot, 2.5f, 4.65f);
-            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot, 2.5f, 4.65f);
-            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(0f, 3.515f, 0f), new Vector3(1.40f, 2.27f, 0.36f), doorRot, 2.5f, 4.65f);
+            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(-0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot, 3.6f, 4.65f);
+            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot, 3.6f, 4.65f);
+            concAcc.AddWorldBox(doorFrameCenter + doorRot * new Vector3(0f, 3.515f, 0f), new Vector3(1.40f, 2.27f, 0.36f), doorRot, 3.6f, 4.65f);
             AddColliderBox(colRoot.transform, "ExitFrameL", doorFrameCenter + doorRot * new Vector3(-0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot);
             AddColliderBox(colRoot.transform, "ExitFrameR", doorFrameCenter + doorRot * new Vector3(0.92f, 2.325f, 0f), new Vector3(0.48f, 4.65f, 0.36f), doorRot);
 
@@ -229,8 +229,8 @@ namespace Backrooms.Runtime.World.A24
             pivot.transform.rotation = doorRot;
 
             MeshAccum leafAcc = new MeshAccum();
-            leafAcc.AddWorldBox(new Vector3(0.68f, 1.19f, 0f), new Vector3(1.36f, 2.38f, 0.11f), Quaternion.identity, 1.36f, 2.38f);
-            GameObject leafGo = EmitMeshObject(pivot.transform, "OldWhiteWoodenDoor", leafAcc.BuildMesh("ExitDoorLeaf", true), mats.DoorWoodMat, ShadowCastingMode.Off);
+            AddCleanWoodenDoorLeaf(leafAcc, new Vector3(0.68f, 1.19f, 0f), new Vector3(1.36f, 2.38f, 0.11f));
+            GameObject leafGo = EmitMeshObject(pivot.transform, "OldWhiteWoodenDoor", leafAcc.BuildMesh("ExitDoorLeaf", false), mats.DoorWoodMat, ShadowCastingMode.Off);
             BoxCollider doorCol = leafGo.AddComponent<BoxCollider>();
 
             int totalTris = 0;
@@ -383,6 +383,32 @@ namespace Backrooms.Runtime.World.A24
             }
 
             return quads;
+        }
+
+        private static void AddCleanWoodenDoorLeaf(MeshAccum acc, Vector3 center, Vector3 size)
+        {
+            // Crop strictly to the clean white left wooden panel inside Old_white_wooden_doort_BaseColor.png
+            // (excludes bottom screw/hinge/lock atlas strip and right frame slats!).
+            Vector2 p00 = new Vector2(0.090f, 0.340f);
+            Vector2 p10 = new Vector2(0.394f, 0.340f);
+            Vector2 p11 = new Vector2(0.394f, 0.960f);
+            Vector2 p01 = new Vector2(0.090f, 0.960f);
+            // Solid white painted wood swatch for thin door edges
+            Vector2 e00 = new Vector2(0.180f, 0.420f);
+            Vector2 e10 = new Vector2(0.280f, 0.420f);
+            Vector2 e11 = new Vector2(0.280f, 0.880f);
+            Vector2 e01 = new Vector2(0.180f, 0.880f);
+
+            Vector3 h = size * 0.5f;
+            Vector3 c = center;
+            // +Z and -Z main door faces
+            acc.AddQuad(c + new Vector3(-h.x, -h.y, h.z), c + new Vector3(h.x, -h.y, h.z), c + new Vector3(h.x, h.y, h.z), c + new Vector3(-h.x, h.y, h.z), Vector3.forward, p00, p10, p11, p01);
+            acc.AddQuad(c + new Vector3(h.x, -h.y, -h.z), c + new Vector3(-h.x, -h.y, -h.z), c + new Vector3(-h.x, h.y, -h.z), c + new Vector3(h.x, h.y, -h.z), Vector3.back, p00, p10, p11, p01);
+            // +X, -X, +Y, -Y clean painted edges
+            acc.AddQuad(c + new Vector3(h.x, -h.y, h.z), c + new Vector3(h.x, -h.y, -h.z), c + new Vector3(h.x, h.y, -h.z), c + new Vector3(h.x, h.y, h.z), Vector3.right, e00, e10, e11, e01);
+            acc.AddQuad(c + new Vector3(-h.x, -h.y, -h.z), c + new Vector3(-h.x, -h.y, h.z), c + new Vector3(-h.x, h.y, h.z), c + new Vector3(-h.x, h.y, -h.z), Vector3.left, e00, e10, e11, e01);
+            acc.AddQuad(c + new Vector3(-h.x, h.y, h.z), c + new Vector3(h.x, h.y, h.z), c + new Vector3(h.x, h.y, -h.z), c + new Vector3(-h.x, h.y, -h.z), Vector3.up, e00, e10, e11, e01);
+            acc.AddQuad(c + new Vector3(-h.x, -h.y, -h.z), c + new Vector3(h.x, -h.y, -h.z), c + new Vector3(h.x, -h.y, h.z), c + new Vector3(-h.x, -h.y, h.z), Vector3.down, e00, e10, e11, e01);
         }
 
         private static bool NeedsFace(A24WorldPlan plan, int ox, int oz, int sx, int sz) => plan.IsOpen(ox, oz) && !plan.IsOpen(sx, sz);
