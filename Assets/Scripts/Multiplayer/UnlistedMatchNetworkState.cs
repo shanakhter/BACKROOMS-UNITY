@@ -170,8 +170,8 @@ namespace Backrooms.Unlisted.Multiplayer
             CurrentPhase.Value = (byte)MatchPhase.Lobby;
         }
 
-        [ServerRpc(RequireOwnership = false)]
-        public void SetReadyStateServerRpc(bool ready, ServerRpcParams rpcParams = default)
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SetReadyStateServerRpc(bool ready, RpcParams rpcParams = default)
         {
             ulong sender = rpcParams.Receive.SenderClientId;
             for (int i = 0; i < Roster.Count; i++)
@@ -186,8 +186,8 @@ namespace Backrooms.Unlisted.Multiplayer
             }
         }
 
-        [ServerRpc(RequireOwnership = false)]
-        public void SetMicGrantedServerRpc(bool granted, ServerRpcParams rpcParams = default)
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SetMicGrantedServerRpc(bool granted, RpcParams rpcParams = default)
         {
             ulong sender = rpcParams.Receive.SenderClientId;
             for (int i = 0; i < Roster.Count; i++)
@@ -202,8 +202,8 @@ namespace Backrooms.Unlisted.Multiplayer
             }
         }
 
-        [ServerRpc(RequireOwnership = false)]
-        public void ClientWorldReadyServerRpc(ServerRpcParams rpcParams = default)
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void ClientWorldReadyServerRpc(RpcParams rpcParams = default)
         {
             ulong sender = rpcParams.Receive.SenderClientId;
             for (int i = 0; i < Roster.Count; i++)
@@ -219,8 +219,8 @@ namespace Backrooms.Unlisted.Multiplayer
             TryBeginMatchIfAllReady();
         }
 
-        [ServerRpc(RequireOwnership = false)]
-        public void NotifyPlayerEnteredExitServerRpc(ServerRpcParams rpcParams = default)
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void NotifyPlayerEnteredExitServerRpc(RpcParams rpcParams = default)
         {
             if (!IsServer) return;
             MatchPhase p = (MatchPhase)CurrentPhase.Value;
@@ -276,7 +276,7 @@ namespace Backrooms.Unlisted.Multiplayer
             CurrentPhase.Value = (byte)MatchPhase.VcrStopSummary;
         }
 
-        [ClientRpc]
+        [Rpc(SendTo.ClientsAndHost)]
         public void PlayMimicLureClientRpc(Vector3 worldPos, byte[] ulawPayload, float pitchJitter)
         {
             OnMimicLureClientReceived?.Invoke(worldPos, ulawPayload, pitchJitter);
