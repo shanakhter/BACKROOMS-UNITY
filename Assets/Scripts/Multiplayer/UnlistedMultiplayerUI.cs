@@ -124,11 +124,12 @@ namespace Backrooms.Unlisted.Multiplayer
             DrawShadowed(new Rect(x, y, colW, 40f * sc), "MULTIPLAYER (2-6P)", _titleStyle, ColPhosphor);
             y += 52f * sc;
 
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "  ►  CREATE LOBBY", _btnActiveStyle))
+            bool busy = session != null && session.IsBusy;
+            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), busy ? "  ...  CREATING..." : "  ►  CREATE LOBBY", busy ? _btnStyle : _btnActiveStyle) && !busy)
                 OnCreateLobbyRequested?.Invoke(session != null ? session.PendingMode : UnlistedMultiplayerMode.Separated);
             y += bh * 1.15f + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "     JOIN BY CODE", _btnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "     JOIN BY CODE", _btnStyle) && !busy)
             {
                 CurrentScreen = MpScreen.JoinCode;
                 DisconnectNotice = string.Empty;
@@ -169,7 +170,8 @@ namespace Backrooms.Unlisted.Multiplayer
             }
             y += bh * 1.25f + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "  ►  CONNECT", _btnActiveStyle))
+            bool busy = session != null && session.IsBusy;
+            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), busy ? "  ...  CONNECTING..." : "  ►  CONNECT", busy ? _btnStyle : _btnActiveStyle) && !busy)
                 OnJoinByCodeRequested?.Invoke(JoinCodeInput);
             y += bh * 1.15f + gap;
 
@@ -211,21 +213,40 @@ namespace Backrooms.Unlisted.Multiplayer
             bool micOn = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted;
             if (GUI.Button(new Rect(x + 374f * sc, y, 220f * sc, bh), micOn ? "MIC: ON ●" : "MIC: MUTE", micOn ? _btnActiveStyle : _btnStyle))
                 OnToggleMicRequested?.Invoke();
-            y += bh + gap + 6f * sc;
+            y += bh + gap;
 
-            // 6-slot squad roster
-            int count = netState != null && netState.Roster != null ? netState.Roster.Count : 0;
+            // Live sync status readout for instant two-phone diagnostics
+            int sessionPlayerCount = (session != null && session.ActiveSession != null && session.ActiveSession.Players != null)
+                ? session.ActiveSession.Players.Count : 0;
+            int ngoCount = (netState != null && netState.Roster != null) ? netState.Roster.Count : 0;
+            string roleTag = isHost ? "HOST" : "CLIENT";
+            string ngoTag = netState != null ? "NGO:UP" : "NGO:WAIT";
+            string voxTag = vivox == null ? "VOX:OFF" : (vivox.IsConnected ? "VOX:LIVE" : (vivox.IsConnecting ? "VOX:CONN" : "VOX:IDLE"));
+            DrawShadowed(new Rect(x, y, 640f * sc, 24f * sc),
+                $"{roleTag}  ·  {ngoTag}  ·  P:{Mathf.Max(ngoCount, sessionPlayerCount)}/6  ·  {voxTag}", _subStyle, ColDimWhite);
+            y += 28f * sc;
+
+            // 6-slot squad roster (prefers live NGO Roster, falls back immediately to ISession.Players so clients NEVER see empty lobby!)
+            int displayCount = ngoCount > 0 ? ngoCount : sessionPlayerCount;
             for (int i = 0; i < 6; i++)
             {
                 string rowText;
                 Color rowColor = ColDimWhite;
-                if (i < count)
+                if (ngoCount > 0 && i < ngoCount)
                 {
                     PlayerRosterEntry e = netState.Roster[i];
                     string tag = e.IsHost ? "[HOST]" : (e.IsReady ? "READY" : "WAITING");
                     string micTag = e.MicGranted ? "MIC" : "NO-MIC";
                     rowText = $"{e.Callsign}  {tag}  ·  {micTag}";
                     rowColor = e.IsReady ? ColPhosphor : ColAmber;
+                }
+                else if (i < sessionPlayerCount)
+                {
+                    string pid = session.ActiveSession.Players[i].Id;
+                    bool slotHost = session.ActiveSession.Host != null && pid == session.ActiveSession.Host;
+                    string tag = slotHost ? "[HOST]" : "LINKED";
+                    rowText = $"UNIT {(i + 1):00}  {tag}  ·  SESSION";
+                    rowColor = ColPhosphor;
                 }
                 else
                 {
@@ -243,13 +264,13 @@ namespace Backrooms.Unlisted.Multiplayer
             }
             else
             {
-                bool canStart = count >= 2;
+                bool canStart = displayCount >= 2;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                canStart = count >= 1; // DEV SOLO MP TEST support!
+                canStart = displayCount >= 1; // DEV SOLO MP TEST support!
 #endif
                 if (canStart)
                 {
-                    if (GUI.Button(new Rect(x, y, 280f * sc, bh), count >= 2 ? "► START TAPE" : "► DEV SOLO MP TEST", _btnActiveStyle))
+                    if (GUI.Button(new Rect(x, y, 280f * sc, bh), displayCount >= 2 ? "► START TAPE" : "► DEV SOLO MP TEST", _btnActiveStyle))
                         OnStartTapeRequested?.Invoke();
                 }
                 else

@@ -340,6 +340,23 @@ namespace Backrooms.Editor
 
         private static UnlistedMultiplayerCoordinator BuildMultiplayerStack(GameObject hazmatPrefab, GameObject matchStatePrefab)
         {
+            // CRITICAL NGO 3.x FIX: Persist a real NetworkPrefabsList ScriptableObject asset so
+            // both Host and Client serialize identical prefab hashes (zero empty client lobby!).
+            const string listPath = "Assets/Settings/MP_NetworkPrefabsList.asset";
+            Directory.CreateDirectory("Assets/Settings");
+            NetworkPrefabsList prefabsList = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(listPath);
+            if (prefabsList == null)
+            {
+                prefabsList = ScriptableObject.CreateInstance<NetworkPrefabsList>();
+                AssetDatabase.CreateAsset(prefabsList, listPath);
+            }
+            if (hazmatPrefab != null && !prefabsList.Contains(hazmatPrefab))
+                prefabsList.Add(new NetworkPrefab { Prefab = hazmatPrefab });
+            if (matchStatePrefab != null && !prefabsList.Contains(matchStatePrefab))
+                prefabsList.Add(new NetworkPrefab { Prefab = matchStatePrefab });
+            EditorUtility.SetDirty(prefabsList);
+            AssetDatabase.SaveAssets();
+
             GameObject nmGo = new GameObject("NetworkManager");
             NetworkManager nm = nmGo.AddComponent<NetworkManager>();
             UnityTransport utp = nmGo.AddComponent<UnityTransport>();
@@ -349,10 +366,8 @@ namespace Backrooms.Editor
                 PlayerPrefab = hazmatPrefab,
                 EnableSceneManagement = false
             };
-            if (matchStatePrefab != null)
-            {
-                nm.NetworkConfig.Prefabs.Add(new NetworkPrefab { Prefab = matchStatePrefab });
-            }
+            nm.NetworkConfig.Prefabs.NetworkPrefabsLists.Add(prefabsList);
+            EditorUtility.SetDirty(nm);
 
             GameObject sysGo = new GameObject("UnlistedMultiplayerSystem");
             UnlistedSessionManager sess = sysGo.AddComponent<UnlistedSessionManager>();

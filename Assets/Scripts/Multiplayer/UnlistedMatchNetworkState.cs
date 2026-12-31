@@ -33,6 +33,7 @@ namespace Backrooms.Unlisted.Multiplayer
         private float _worldWaitTimer;
         private float _blackoutClock;
         private float _exitTimer;
+        private float _slotSyncTimer;
         private bool _exitActive;
 
         private void Awake()
@@ -103,6 +104,18 @@ namespace Backrooms.Unlisted.Multiplayer
                 MicGranted = false,
                 WorldLoaded = false
             });
+            SyncRigSlotForClient(clientId, slot);
+        }
+
+        private void SyncRigSlotForClient(ulong clientId, byte slot)
+        {
+            if (!IsServer || NetworkManager.Singleton == null) return;
+            if (NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out NetworkClient nc) && nc.PlayerObject != null)
+            {
+                NetworkedHazmatRig rig = nc.PlayerObject.GetComponent<NetworkedHazmatRig>();
+                if (rig != null && rig.NetSlotIndex.Value != slot)
+                    rig.NetSlotIndex.Value = slot;
+            }
         }
 
         private void ServerRemoveClient(ulong clientId)
@@ -205,14 +218,22 @@ namespace Backrooms.Unlisted.Multiplayer
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
         public void ClientWorldReadyServerRpc(RpcParams rpcParams = default)
         {
-            ulong sender = rpcParams.Receive.SenderClientId;
+            ServerMarkClientWorldLoaded(rpcParams.Receive.SenderClientId);
+        }
+
+        public void ServerMarkClientWorldLoaded(ulong sender)
+        {
+            if (!IsServer) return;
             for (int i = 0; i < Roster.Count; i++)
             {
                 if (Roster[i].ClientId == sender)
                 {
                     PlayerRosterEntry e = Roster[i];
-                    e.WorldLoaded = true;
-                    Roster[i] = e;
+                    if (!e.WorldLoaded)
+                    {
+                        e.WorldLoaded = true;
+                        Roster[i] = e;
+                    }
                     break;
                 }
             }
@@ -266,7 +287,9 @@ namespace Backrooms.Unlisted.Multiplayer
 
                 if (NetworkManager.Singleton.ConnectedClients.TryGetValue(e.ClientId, out NetworkClient nc) && nc.PlayerObject != null)
                 {
-                    float dSq = (nc.PlayerObject.transform.position - exitWorldPos).sqrMagnitude;
+                    NetworkedHazmatRig rig = nc.PlayerObject.GetComponent<NetworkedHazmatRig>();
+                    Vector3 p = rig != null ? rig.NetPosition.Value : nc.PlayerObject.transform.position;
+                    float dSq = (p - exitWorldPos).sqrMagnitude;
                     e.IsEscaped = dSq <= rSq;
                 }
                 Roster[i] = e;
@@ -295,6 +318,14 @@ namespace Backrooms.Unlisted.Multiplayer
         private void Update()
         {
             if (!IsServer) return;
+            _slotSyncTimer += Time.deltaTime;
+            if (_slotSyncTimer >= 0.5f)
+            {
+                _slotSyncTimer = 0f;
+                for (int i = 0; i < Roster.Count; i++)
+                    SyncRigSlotForClient(Roster[i].ClientId, Roster[i].SlotIndex);
+            }
+
             MatchPhase phase = (MatchPhase)CurrentPhase.Value;
 
             if (phase == MatchPhase.LoadingWorld)

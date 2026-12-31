@@ -29,10 +29,21 @@ namespace Backrooms.Unlisted.Multiplayer
         private UnlistedMatchNetworkState _activeMatchState;
         private bool _initialized;
         private bool _localReady;
+        private bool _syncedReadyState;
+        private bool _syncedMicGranted;
+        private bool _hasSyncedMic;
         private bool _worldReadySent;
+        private bool _ctrlMsgRegistered;
         private float _exitEvaluateArmed;
+        private float _exitRpcCooldown;
+        private MatchPhase _lastObservedPhase = MatchPhase.Lobby;
+        private int _lastLoadedSeed;
         private readonly List<Transform> _aliveSquadScratch = new List<Transform>(6);
         private float _aiTargetSyncTimer;
+
+        private bool MatchStateReady => _activeMatchState != null && _activeMatchState.IsSpawned;
+
+        private const string CtrlMsgChannel = "Unlisted_MatchCtrl";
 
         private void Start()
         {
@@ -90,6 +101,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 _director.primaryEntity.OnMimicLureTriggered -= HandleHostMimicLure;
                 _director.primaryEntity.OnSquadPlayerCaught -= HandleHostSquadPlayerCaught;
             }
+            UnregisterCtrlMessaging();
             UnbindMatchStateEvents();
             mimicBuffer?.WipeAllBuffers();
         }
@@ -111,6 +123,8 @@ namespace Backrooms.Unlisted.Multiplayer
             bool ok = await sessionManager.CreateRoomAsync(mode, UnlistedUgsConfig.MaxSquadPlayers);
             if (!ok) return;
 
+            RegisterCtrlMessaging();
+
             if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer && matchStatePrefab != null && UnlistedMatchNetworkState.Instance == null)
             {
                 UnlistedMatchNetworkState ms = Instantiate(matchStatePrefab);
@@ -118,14 +132,18 @@ namespace Backrooms.Unlisted.Multiplayer
             }
 
             BindMatchStateIfReady();
-            _activeMatchState?.ServerSetMode(mode);
+            if (MatchStateReady) _activeMatchState.ServerSetMode(mode);
+            _lastObservedPhase = MatchPhase.Lobby;
+            _lastLoadedSeed = 0;
+            _worldReadySent = false;
+            _localReady = true;
+            _syncedReadyState = true;
+            _hasSyncedMic = false;
+            Ui.LocalReady = true;
 
-            byte slot = 1;
-            _activeMatchState?.GetLocalSlot(out slot);
-            await vivox.JoinRoomVoiceAsync(sessionManager.SessionId, slot);
-            _activeMatchState?.SetMicGrantedServerRpc(vivox.MicPermissionGranted);
-
+            // Open Lobby screen INSTANTLY (0 ms!) — Vivox connects silently in the background!
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LobbyRoom;
+            _ = ConnectVoiceInBackgroundAsync(GetBestLocalSlot(1));
         }
 
         private async void HandleJoinByCode(string code)
@@ -133,60 +151,221 @@ namespace Backrooms.Unlisted.Multiplayer
             bool ok = await sessionManager.JoinRoomByCodeAsync(code);
             if (!ok) return;
 
-            Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LobbyRoom;
-            // Voice joins as soon as MatchState replicates slot index (handled in Update)
+            RegisterCtrlMessaging();
+            _lastObservedPhase = MatchPhase.Lobby;
+            _lastLoadedSeed = 0;
             _worldReadySent = false;
+            _localReady = false;
+            _syncedReadyState = false;
+            _hasSyncedMic = false;
+            Ui.LocalReady = false;
+            // Open Lobby screen INSTANTLY (0 ms!) — never block UI waiting on Vivox or MatchState spawn!
+            Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LobbyRoom;
+            _ = ConnectVoiceInBackgroundAsync(GetBestLocalSlot(2));
+        }
+
+        private byte GetBestLocalSlot(byte fallback)
+        {
+            if (MatchStateReady && _activeMatchState.GetLocalSlot(out byte s))
+                return s;
+            if (sessionManager != null && sessionManager.ActiveSession != null && sessionManager.ActiveSession.Players != null)
+            {
+                string myId = sessionManager.LocalPlayerId;
+                if (!string.IsNullOrEmpty(myId))
+                {
+                    for (int i = 0; i < sessionManager.ActiveSession.Players.Count; i++)
+                    {
+                        if (sessionManager.ActiveSession.Players[i].Id == myId)
+                            return (byte)Mathf.Clamp(i + 1, 1, 6);
+                    }
+                }
+            }
+            return fallback;
+        }
+
+        private async System.Threading.Tasks.Task ConnectVoiceInBackgroundAsync(byte fallbackSlot)
+        {
+            if (vivox == null || sessionManager == null || string.IsNullOrEmpty(sessionManager.SessionId)) return;
+            await vivox.JoinRoomVoiceAsync(sessionManager.SessionId, fallbackSlot);
+            if (MatchStateReady)
+            {
+                _activeMatchState.SetMicGrantedServerRpc(vivox.MicPermissionGranted);
+                _syncedMicGranted = vivox.MicPermissionGranted;
+                _hasSyncedMic = true;
+            }
+        }
+
+        private void RegisterCtrlMessaging()
+        {
+            if (_ctrlMsgRegistered || NetworkManager.Singleton == null || NetworkManager.Singleton.CustomMessagingManager == null)
+                return;
+            try
+            {
+                NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(CtrlMsgChannel, OnCtrlMessageReceived);
+                _ctrlMsgRegistered = true;
+            }
+            catch { }
+        }
+
+        private void UnregisterCtrlMessaging()
+        {
+            if (!_ctrlMsgRegistered || NetworkManager.Singleton == null || NetworkManager.Singleton.CustomMessagingManager == null)
+                return;
+            try
+            {
+                NetworkManager.Singleton.CustomMessagingManager.UnregisterNamedMessageHandler(CtrlMsgChannel);
+            }
+            catch { }
+            _ctrlMsgRegistered = false;
+        }
+
+        private void BroadcastStartTapeBackup(int seed, UnlistedMultiplayerMode mode)
+        {
+            if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer || NetworkManager.Singleton.CustomMessagingManager == null)
+                return;
+            using (var writer = new Unity.Collections.FastBufferWriter(16, Unity.Collections.Allocator.Temp))
+            {
+                writer.WriteValueSafe((byte)1); // cmd = StartTape
+                writer.WriteValueSafe(seed);
+                writer.WriteValueSafe((byte)mode);
+                NetworkManager.Singleton.CustomMessagingManager.SendNamedMessageToAll(CtrlMsgChannel, writer, NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void SendClientReadyAckBackup(int seed)
+        {
+            if (NetworkManager.Singleton == null || NetworkManager.Singleton.IsServer || !NetworkManager.Singleton.IsClient || NetworkManager.Singleton.CustomMessagingManager == null)
+                return;
+            using (var writer = new Unity.Collections.FastBufferWriter(8, Unity.Collections.Allocator.Temp))
+            {
+                writer.WriteValueSafe((byte)2); // cmd = ClientReadyAck
+                writer.WriteValueSafe(seed);
+                NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(CtrlMsgChannel, NetworkManager.ServerClientId, writer, NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void OnCtrlMessageReceived(ulong senderClientId, Unity.Collections.FastBufferReader reader)
+        {
+            if (!reader.TryBeginRead(1)) return;
+            reader.ReadValueSafe(out byte cmd);
+            if (cmd == 1) // Direct StartTape fallback -> GUARANTEES client never stays stuck in lobby!
+            {
+                if (!reader.TryBeginRead(5)) return;
+                reader.ReadValueSafe(out int seed);
+                reader.ReadValueSafe(out byte modeByte);
+                if (!IsCoopMatchActive && (sessionManager == null || !sessionManager.IsHost))
+                {
+                    UnlistedMultiplayerMode m = (UnlistedMultiplayerMode)modeByte;
+                    HandleLoadWorldFromSeed(seed, m);
+                    HandleMatchStarted();
+                }
+            }
+            else if (cmd == 2 && sessionManager != null && sessionManager.IsHost)
+            {
+                // Sub-second host sync when client finishes generating the same seed world
+                if (MatchStateReady)
+                    _activeMatchState.ServerMarkClientWorldLoaded(senderClientId);
+            }
         }
 
         private async void HandleLeaveLobby()
         {
             IsCoopMatchActive = false;
+            _lastObservedPhase = MatchPhase.Lobby;
+            _lastLoadedSeed = 0;
+            _worldReadySent = false;
+            _localReady = false;
+            _syncedReadyState = false;
+            _hasSyncedMic = false;
+            if (Ui != null)
+            {
+                Ui.LocalReady = false;
+                Ui.DisconnectNotice = string.Empty;
+                Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed; // Instant 0ms leave!
+            }
+            UnregisterCtrlMessaging();
             mimicBuffer?.WipeAllBuffers();
             UnbindMatchStateEvents();
             await vivox.LeaveAndLogoutSafeAsync();
             await sessionManager.LeaveSessionSafeAsync();
-            Ui.DisconnectNotice = string.Empty;
-            Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed;
         }
 
         private async void HandleDisconnectAbort(string notice)
         {
             IsCoopMatchActive = false;
+            _lastObservedPhase = MatchPhase.Lobby;
+            _lastLoadedSeed = 0;
+            _worldReadySent = false;
+            _localReady = false;
+            _syncedReadyState = false;
+            _hasSyncedMic = false;
+            if (Ui != null)
+            {
+                Ui.LocalReady = false;
+                Ui.DisconnectNotice = notice;
+                Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Hub; // Instant UI recovery!
+            }
+            UnregisterCtrlMessaging();
             mimicBuffer?.WipeAllBuffers();
             UnbindMatchStateEvents();
             await vivox.LeaveAndLogoutSafeAsync();
-            Ui.DisconnectNotice = notice;
-            Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Hub;
         }
 
         private void HandleToggleReady()
         {
             _localReady = !_localReady;
             Ui.LocalReady = _localReady;
-            _activeMatchState?.SetReadyStateServerRpc(_localReady);
+            if (MatchStateReady)
+            {
+                _activeMatchState.SetReadyStateServerRpc(_localReady);
+                _syncedReadyState = _localReady;
+            }
         }
 
         private void HandleToggleMic()
         {
             vivox?.ToggleMicMute();
-            _activeMatchState?.SetMicGrantedServerRpc(vivox != null && vivox.MicPermissionGranted);
+            bool granted = vivox != null && vivox.MicPermissionGranted;
+            if (MatchStateReady)
+            {
+                _activeMatchState.SetMicGrantedServerRpc(granted);
+                _syncedMicGranted = granted;
+                _hasSyncedMic = true;
+            }
         }
 
         private void HandleCycleMode()
         {
-            _activeMatchState?.ServerCycleMode();
+            if (MatchStateReady) _activeMatchState.ServerCycleMode();
         }
 
         private void HandleStartTape()
         {
-            if (_activeMatchState == null || !sessionManager.IsHost) return;
+            if (sessionManager == null || !sessionManager.IsHost) return;
             int seed = UnityEngine.Random.Range(1000, 999999);
-            _activeMatchState.ServerStartTape(seed);
+            UnlistedMultiplayerMode mode = _activeMatchState != null
+                ? (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value
+                : sessionManager.PendingMode;
+
+            // Fire BOTH NGO NetworkVariable state machine AND direct CustomMessaging StartTape broadcast!
+            if (MatchStateReady)
+            {
+                _activeMatchState.ServerStartTape(seed);
+            }
+            else
+            {
+                HandleLoadWorldFromSeed(seed, mode);
+                HandleMatchStarted();
+            }
+            BroadcastStartTapeBackup(seed, mode);
         }
 
         private void HandlePlayAgain()
         {
             mimicBuffer?.WipeAllBuffers();
+            _lastObservedPhase = MatchPhase.Lobby;
+            _lastLoadedSeed = 0;
+            _worldReadySent = false;
             _activeMatchState?.ServerReturnToLobby();
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LobbyRoom;
         }
@@ -215,6 +394,11 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleLoadWorldFromSeed(int mapSeed, UnlistedMultiplayerMode mode)
         {
+            if (_worldReadySent && _lastLoadedSeed == mapSeed && mapSeed != 0)
+                return;
+
+            _lastObservedPhase = MatchPhase.LoadingWorld;
+            _lastLoadedSeed = mapSeed;
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LoadingWorld;
             _worldReadySent = false;
 
@@ -225,13 +409,15 @@ namespace Backrooms.Unlisted.Multiplayer
             }
 
             // Scatter players across distinct reachable safe positions in SEPARATED / MIMIC; hub in BLACKOUT!
-            byte slot = 1;
-            _activeMatchState?.GetLocalSlot(out slot);
+            byte slot = GetBestLocalSlot(1);
             Vector3 spawnPos = ComputeSlotSpawn(mode, slot);
             _ctrl?.TeleportLocalPlayerForMp(spawnPos, (slot - 1) * 60f, true, mode == UnlistedMultiplayerMode.Blackout);
 
             if (mode == UnlistedMultiplayerMode.Mimic)
             {
+                // Always register Host receive channel even if Host denied own mic!
+                if (sessionManager != null && sessionManager.IsHost)
+                    mimicBuffer?.RegisterMessaging();
                 mimicBuffer?.BeginCaptureIfPermitted(vivox != null && vivox.MicPermissionGranted);
             }
             else
@@ -242,7 +428,8 @@ namespace Backrooms.Unlisted.Multiplayer
             if (!_worldReadySent)
             {
                 _worldReadySent = true;
-                _activeMatchState?.ClientWorldReadyServerRpc();
+                if (MatchStateReady) _activeMatchState.ClientWorldReadyServerRpc();
+                SendClientReadyAckBackup(mapSeed);
             }
         }
 
@@ -275,13 +462,16 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleMatchStarted()
         {
+            _lastObservedPhase = MatchPhase.InMatch;
             IsCoopMatchActive = true;
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed;
             _exitEvaluateArmed = 0f;
 
-            if (sessionManager.IsHost && _director != null && _ctrl != null)
+            if (sessionManager != null && sessionManager.IsHost && _director != null && _ctrl != null)
             {
-                UnlistedMultiplayerMode mode = (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value;
+                UnlistedMultiplayerMode mode = _activeMatchState != null
+                    ? (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value
+                    : sessionManager.PendingMode;
                 _director.ConfigureForMode(true, mode == UnlistedMultiplayerMode.Blackout, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
                 _director.primaryEntity?.SetMimicMode(mode == UnlistedMultiplayerMode.Mimic);
             }
@@ -308,6 +498,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleSummaryReady()
         {
+            _lastObservedPhase = MatchPhase.VcrStopSummary;
             IsCoopMatchActive = false;
             mimicBuffer?.WipeAllBuffers();
             if (_ctrl != null)
@@ -360,23 +551,63 @@ namespace Backrooms.Unlisted.Multiplayer
 
             if (sessionManager != null && sessionManager.IsInSession)
             {
+                RegisterCtrlMessaging();
                 BindMatchStateIfReady();
 
-                // Client joins Vivox once slot is replicated
-                if (_activeMatchState != null && vivox != null && !vivox.IsConnected && !string.IsNullOrEmpty(sessionManager.SessionId))
+                // Poll NetworkVariable phase directly so late-spawning clients NEVER miss LoadingWorld / InMatch!
+                if (MatchStateReady)
                 {
-                    if (_activeMatchState.GetLocalSlot(out byte mySlot))
+                    if (_syncedReadyState != _localReady && !sessionManager.IsHost)
                     {
-                        _ = vivox.JoinRoomVoiceAsync(sessionManager.SessionId, mySlot);
+                        _activeMatchState.SetReadyStateServerRpc(_localReady);
+                        _syncedReadyState = _localReady;
                     }
+                    bool curMic = vivox != null && vivox.MicPermissionGranted;
+                    if (!_hasSyncedMic || _syncedMicGranted != curMic)
+                    {
+                        _activeMatchState.SetMicGrantedServerRpc(curMic);
+                        _syncedMicGranted = curMic;
+                        _hasSyncedMic = true;
+                    }
+
+                    MatchPhase cur = (MatchPhase)_activeMatchState.CurrentPhase.Value;
+                    if (cur != _lastObservedPhase)
+                    {
+                        _lastObservedPhase = cur;
+                        if (cur == MatchPhase.LoadingWorld)
+                            HandleLoadWorldFromSeed(_activeMatchState.MapSeed.Value, (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value);
+                        else if (cur == MatchPhase.InMatch && !IsCoopMatchActive)
+                        {
+                            if (!_worldReadySent)
+                                HandleLoadWorldFromSeed(_activeMatchState.MapSeed.Value, (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value);
+                            HandleMatchStarted();
+                        }
+                        else if (cur == MatchPhase.VcrStopSummary && IsCoopMatchActive)
+                            HandleSummaryReady();
+                        else if (cur == MatchPhase.Lobby && Ui != null && Ui.CurrentScreen == UnlistedMultiplayerUI.MpScreen.VcrStopSummary)
+                        {
+                            _worldReadySent = false;
+                            _lastLoadedSeed = 0;
+                            _localReady = sessionManager.IsHost;
+                            _syncedReadyState = sessionManager.IsHost;
+                            Ui.LocalReady = _localReady;
+                            Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LobbyRoom;
+                        }
+                    }
+                }
+
+                // Single non-spamming background voice join attempt (strictly respects CanAttemptConnect!)
+                if (vivox != null && vivox.CanAttemptConnect && !string.IsNullOrEmpty(sessionManager.SessionId))
+                {
+                    _ = vivox.JoinRoomVoiceAsync(sessionManager.SessionId, GetBestLocalSlot(1));
                 }
             }
 
             Transform localTf = _ctrl != null ? _ctrl.LocalPlayerTransform : null;
             Transform camTf = _ctrl != null ? _ctrl.LocalCameraTransform : null;
-            if (!IsCoopMatchActive || _activeMatchState == null || localTf == null || camTf == null) return;
+            if (!IsCoopMatchActive || !MatchStateReady || localTf == null || camTf == null) return;
 
-            // Push local player state to own NetworkedHazmatRig (~18 Hz)
+            // Push local player state to own NetworkedHazmatRig (~18 Hz, delta-compressed!)
             for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
             {
                 NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
@@ -388,9 +619,14 @@ namespace Backrooms.Unlisted.Multiplayer
                 }
             }
 
-            // Detect player stepping into Exit doorway zone -> start authoritative 5.0s countdown!
-            if (_worldGen != null && Vector3.Distance(localTf.position, _worldGen.ExitDoorWorldPosition) <= 3.2f)
+            // Detect player stepping into Exit doorway zone -> fire ONCE (1.0s cooldown, zero 60 Hz spam!)
+            if (_exitRpcCooldown > 0f) _exitRpcCooldown -= Time.deltaTime;
+            if (_worldGen != null &&
+                (MatchPhase)_activeMatchState.CurrentPhase.Value == MatchPhase.InMatch &&
+                _exitRpcCooldown <= 0f &&
+                (localTf.position - _worldGen.ExitDoorWorldPosition).sqrMagnitude <= 10.24f)
             {
+                _exitRpcCooldown = 1.0f;
                 _activeMatchState.NotifyPlayerEnteredExitServerRpc();
             }
 

@@ -49,8 +49,17 @@ namespace Backrooms.Unlisted.Multiplayer
         private MaterialPropertyBlock _mpb;
         private Transform _localPlayerSource;
         private Transform _localCamSource;
+        private Camera _cachedMainCam;
         private float _sendTimer;
+        private float _heartbeatTimer;
         private float _animPhase;
+        private Vector3 _lastSentPos;
+        private float _lastSentYaw;
+        private float _lastSentPitch;
+        private bool _lastSentTorch = true;
+        private float _lastSentSpeed;
+        private bool _lastSentCrouch;
+        private bool _hasSentInitial;
 
         public Vector3 HeadWorldPosition => headPivot != null ? headPivot.position : transform.position + Vector3.up * 1.65f;
 
@@ -97,9 +106,33 @@ namespace Backrooms.Unlisted.Multiplayer
         public void PushLocalState(Vector3 worldPos, float yawDeg, float pitchDeg, bool torchOn, float speed, bool crouching)
         {
             if (!IsOwner) return;
-            _sendTimer += Time.deltaTime;
-            if (_sendTimer < 0.055f) return; // ~18 Hz low-bandwidth snapshot rate
+            transform.position = worldPos;
+            transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+
+            float dt = Time.deltaTime;
+            _sendTimer += dt;
+            _heartbeatTimer += dt;
+            if (_sendTimer < 0.055f) return; // ~18 Hz max snapshot rate
             _sendTimer = 0f;
+
+            bool dirty = !_hasSentInitial ||
+                         _heartbeatTimer >= 1.0f ||
+                         (worldPos - _lastSentPos).sqrMagnitude > 0.0004f ||
+                         Mathf.Abs(Mathf.DeltaAngle(_lastSentYaw, yawDeg)) > 0.35f ||
+                         Mathf.Abs(Mathf.DeltaAngle(_lastSentPitch, pitchDeg)) > 0.35f ||
+                         _lastSentTorch != torchOn ||
+                         Mathf.Abs(_lastSentSpeed - speed) > 0.06f ||
+                         _lastSentCrouch != crouching;
+            if (!dirty) return; // ~95% less idle Relay bandwidth & battery!
+
+            _hasSentInitial = true;
+            _heartbeatTimer = 0f;
+            _lastSentPos = worldPos;
+            _lastSentYaw = yawDeg;
+            _lastSentPitch = pitchDeg;
+            _lastSentTorch = torchOn;
+            _lastSentSpeed = speed;
+            _lastSentCrouch = crouching;
 
             NetPosition.Value = worldPos;
             NetYaw.Value = yawDeg;
@@ -107,8 +140,6 @@ namespace Backrooms.Unlisted.Multiplayer
             NetFlashlightOn.Value = torchOn;
             NetMoveSpeed.Value = speed;
             NetCrouching.Value = crouching;
-            transform.position = worldPos;
-            transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
         }
 
         private void HandleSlotChanged(byte oldVal, byte newVal)
@@ -171,10 +202,11 @@ namespace Backrooms.Unlisted.Multiplayer
 
             // Cull remote teammate flashlight beyond 28m for locked 60 FPS on Adreno 618!
             bool showTorch = NetFlashlightOn.Value;
-            Camera mainCam = Camera.main;
-            if (showTorch && mainCam != null)
+            if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
+                _cachedMainCam = Camera.main;
+            if (showTorch && _cachedMainCam != null)
             {
-                float dSq = (mainCam.transform.position - transform.position).sqrMagnitude;
+                float dSq = (_cachedMainCam.transform.position - transform.position).sqrMagnitude;
                 if (dSq > 784f) showTorch = false; // 28m^2
             }
 

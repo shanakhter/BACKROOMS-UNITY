@@ -71,6 +71,6 @@ namespace Backrooms.Unlisted.Multiplayer
         public const int MaxSquadPlayers = 6;
         public const int MinSquadPlayers = 2;
         public const float ExitHoldSeconds = 5.0f;
-        public const float WorldReadyTimeoutSeconds = 12.0f;
+        public const float WorldReadyTimeoutSeconds = 5.0f;
     }
 }

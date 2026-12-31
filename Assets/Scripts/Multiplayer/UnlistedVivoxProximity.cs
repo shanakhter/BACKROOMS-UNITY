@@ -27,6 +27,8 @@ namespace Backrooms.Unlisted.Multiplayer
         private float _posTimer;
         private float _occTimer;
         private bool _initialized;
+        private bool _isConnecting;
+        private float _retryBlockedUntil;
         private readonly RaycastHit[] _hitBuf = new RaycastHit[4];
 
         private void Awake()
@@ -82,12 +84,18 @@ namespace Backrooms.Unlisted.Multiplayer
 #endif
         }
 
+        public bool IsConnecting => _isConnecting;
+        public bool CanAttemptConnect => !IsConnected && !_isConnecting && Time.unscaledTime >= _retryBlockedUntil;
+
         public async Task<bool> JoinRoomVoiceAsync(string sessionId, byte slotIndex)
         {
             if (string.IsNullOrEmpty(sessionId)) return false;
+            if (IsConnected || _isConnecting) return IsConnected;
+            if (Time.unscaledTime < _retryBlockedUntil) return false;
             if (UnlistedSessionManager.Instance == null || !UnlistedSessionManager.Instance.IsSignedIn)
                 return false;
 
+            _isConnecting = true;
             RequestMicrophonePermissionIfNeeded();
 
             try
@@ -124,9 +132,15 @@ namespace Backrooms.Unlisted.Multiplayer
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[T-109][Vivox] JoinRoomVoiceAsync skipped (fallback mute active): {ex.Message}");
+                // 12s backoff prevents spamming Vivox if a phone is offline or mic blocked
+                _retryBlockedUntil = Time.unscaledTime + 12f;
+                Debug.LogWarning($"[T-109][Vivox] JoinRoomVoiceAsync skipped (retry in 12s): {ex.Message}");
                 IsConnected = false;
                 return false;
+            }
+            finally
+            {
+                _isConnecting = false;
             }
         }
 
@@ -159,6 +173,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public async Task LeaveChannelOnlyAsync()
         {
+            _retryBlockedUntil = 0f;
             if (!IsConnected || string.IsNullOrEmpty(ActiveChannelName)) return;
             string ch = ActiveChannelName;
             ActiveChannelName = string.Empty;
@@ -175,6 +190,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public async Task LeaveAndLogoutSafeAsync()
         {
+            _retryBlockedUntil = 0f;
             await LeaveChannelOnlyAsync();
             try
             {

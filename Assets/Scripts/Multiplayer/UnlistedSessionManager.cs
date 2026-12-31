@@ -23,6 +23,7 @@ namespace Backrooms.Unlisted.Multiplayer
         public ISession ActiveSession { get; private set; }
         public bool IsSignedIn => UnityServices.State == ServicesInitializationState.Initialized &&
                                   AuthenticationService.Instance.IsSignedIn;
+        public string LocalPlayerId => IsSignedIn ? AuthenticationService.Instance.PlayerId : string.Empty;
         public bool IsInSession => ActiveSession != null;
         public bool IsHost => ActiveSession != null && ActiveSession.IsHost;
         public string JoinCode { get; private set; } = string.Empty;
@@ -36,6 +37,8 @@ namespace Backrooms.Unlisted.Multiplayer
         public event Action<string> OnDisconnectedNotice;
 
         private bool _isQuitting;
+        private bool _suppressDisconnectNotice;
+        private Task<bool> _signInTask;
         private readonly StringBuilder _sanitizeSb = new StringBuilder(16);
 
         private void Awake()
@@ -55,6 +58,11 @@ namespace Backrooms.Unlisted.Multiplayer
             {
                 NetworkManager.Singleton.OnClientDisconnectCallback += HandleNetworkDisconnect;
             }
+            // Pre-warm UGS anonymous auth silently at boot (zero mic prompt, offline-safe -> near-instant lobby!)
+            if (Application.internetReachability != NetworkReachability.NotReachable)
+            {
+                _ = EnsureSignedInAsync();
+            }
         }
 
         private void OnDestroy()
@@ -72,15 +80,29 @@ namespace Backrooms.Unlisted.Multiplayer
             _ = LeaveSessionSafeAsync();
         }
 
-        public async Task<bool> EnsureSignedInAsync()
+        public Task<bool> EnsureSignedInAsync()
+        {
+            if (IsSignedIn)
+            {
+                LastError = string.Empty;
+                return Task.FromResult(true);
+            }
+            if (_signInTask != null)
+                return _signInTask;
+
+            _signInTask = EnsureSignedInInternalAsync();
+            return _signInTask;
+        }
+
+        private async Task<bool> EnsureSignedInInternalAsync()
         {
             LastError = string.Empty;
-            if (IsSignedIn) return true;
 
             if (Application.internetReachability == NetworkReachability.NotReachable)
             {
                 SetStatus("OFFLINE");
                 LastError = "ERR: NO SIGNAL DETECTED";
+                _signInTask = null;
                 return false;
             }
 
@@ -109,6 +131,10 @@ namespace Backrooms.Unlisted.Multiplayer
                 LastError = "ERR: SIGNAL LOST";
                 return false;
             }
+            finally
+            {
+                _signInTask = null;
+            }
         }
 
         public async Task<bool> CreateRoomAsync(UnlistedMultiplayerMode mode, int maxPlayers = UnlistedUgsConfig.MaxSquadPlayers)
@@ -122,7 +148,8 @@ namespace Backrooms.Unlisted.Multiplayer
             {
                 if (!await EnsureSignedInAsync()) return false;
 
-                await LeaveSessionSafeAsync();
+                if (ActiveSession != null || (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening))
+                    await LeaveSessionSafeAsync();
                 SetStatus("ALLOCATING TAPE...");
 
                 int clampedMax = Mathf.Clamp(maxPlayers, UnlistedUgsConfig.MinSquadPlayers, UnlistedUgsConfig.MaxSquadPlayers);
@@ -177,7 +204,8 @@ namespace Backrooms.Unlisted.Multiplayer
             {
                 if (!await EnsureSignedInAsync()) return false;
 
-                await LeaveSessionSafeAsync();
+                if (ActiveSession != null || (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening))
+                    await LeaveSessionSafeAsync();
                 SetStatus("TUNING " + code + "...");
 
                 ActiveSession = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
@@ -209,36 +237,44 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public async Task LeaveSessionSafeAsync()
         {
+            _suppressDisconnectNotice = true;
             try
-            {
-                if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
-                {
-                    NetworkManager.Singleton.Shutdown();
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[T-109][Session] NGO Shutdown warning: {ex.Message}");
-            }
-
-            ISession old = ActiveSession;
-            ActiveSession = null;
-            JoinCode = string.Empty;
-            SessionId = string.Empty;
-
-            if (old != null)
             {
                 try
                 {
-                    await old.LeaveAsync();
+                    if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                    {
+                        NetworkManager.Singleton.Shutdown();
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[T-109][Session] Session leave warning: {ex.Message}");
+                    Debug.LogWarning($"[T-109][Session] NGO Shutdown warning: {ex.Message}");
                 }
-            }
 
-            if (!_isQuitting) SetStatus("IDLE");
+                ISession old = ActiveSession;
+                ActiveSession = null;
+                JoinCode = string.Empty;
+                SessionId = string.Empty;
+
+                if (old != null)
+                {
+                    try
+                    {
+                        await old.LeaveAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.LogWarning($"[T-109][Session] Session leave warning: {ex.Message}");
+                    }
+                }
+
+                if (!_isQuitting) SetStatus("IDLE");
+            }
+            finally
+            {
+                _suppressDisconnectNotice = false;
+            }
         }
 
         public string NormalizeCode(string raw)
@@ -258,7 +294,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleNetworkDisconnect(ulong clientId)
         {
-            if (_isQuitting || NetworkManager.Singleton == null) return;
+            if (_isQuitting || _suppressDisconnectNotice || NetworkManager.Singleton == null) return;
             // If local client dropped or host left mid-match, trigger clean Hi8 abort notice
             if (!NetworkManager.Singleton.IsServer && clientId == NetworkManager.Singleton.LocalClientId)
             {
