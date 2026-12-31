@@ -16,8 +16,10 @@ namespace Backrooms.Editor
         private const string ArtRoot = "Assets/Resources/Art/";
         private const string PlayerTexRoot = "Assets/Resources/Models/Player/Textures/";
         private const string PlayerModelRoot = "Assets/Resources/Models/Player/Hazmat_NBC_";
+        private const string Hi8UiRoot = "Assets/Resources/UI/Hi8/";
+        private const string AppIconRoot = "Assets/Art/AppIcon/";
 
-        public override uint GetVersion() => 5u;
+        public override uint GetVersion() => 6u;
 
         private void OnPreprocessModel()
         {
@@ -40,6 +42,30 @@ namespace Backrooms.Editor
         private void OnPreprocessTexture()
         {
             string normPath = assetPath.Replace('\\', '/');
+            bool isHi8Ui = normPath.StartsWith(Hi8UiRoot, StringComparison.OrdinalIgnoreCase);
+            bool isAppIcon = normPath.StartsWith(AppIconRoot, StringComparison.OrdinalIgnoreCase);
+            if (isHi8Ui || isAppIcon)
+            {
+                TextureImporter uiImp = (TextureImporter)assetImporter;
+                uiImp.textureType = TextureImporterType.Default;
+                uiImp.sRGBTexture = true;
+                uiImp.alphaIsTransparency = isHi8Ui;
+                uiImp.wrapMode = TextureWrapMode.Clamp;
+                uiImp.filterMode = FilterMode.Bilinear;
+                uiImp.mipmapEnabled = false;
+                uiImp.isReadable = false;
+                uiImp.maxTextureSize = isAppIcon ? 1024 : 128;
+                TextureImporterPlatformSettings uiAndroid = uiImp.GetPlatformTextureSettings("Android");
+                uiAndroid.name = "Android";
+                uiAndroid.overridden = true;
+                uiAndroid.maxTextureSize = isAppIcon ? 1024 : 128;
+                uiAndroid.format = isAppIcon ? TextureImporterFormat.RGBA32 : TextureImporterFormat.ASTC_4x4;
+                uiAndroid.textureCompression = isAppIcon ? TextureImporterCompression.Uncompressed : TextureImporterCompression.Compressed;
+                uiAndroid.compressionQuality = 100;
+                uiImp.SetPlatformTextureSettings(uiAndroid);
+                return;
+            }
+
             bool isLiminality = normPath.StartsWith(LiminalityTexRoot, StringComparison.OrdinalIgnoreCase);
             bool isArt = normPath.StartsWith(ArtRoot, StringComparison.OrdinalIgnoreCase);
             bool isPlayer = normPath.StartsWith(PlayerTexRoot, StringComparison.OrdinalIgnoreCase);
