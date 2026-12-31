@@ -6,6 +6,8 @@
     <!-- Networking & Multiplayer Relay -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Sideload Alpha In-App Updater (official user-confirmed Android Package Installer) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Proximity Voice Chat & Walkie-Talkie (Requested safely at runtime) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -36,5 +38,12 @@
             <meta-data android:name="android.app.lib_name" android:value="game" />
             <meta-data android:name="notch_support" android:value="true" />
         </activity>
+
+        <!-- Zero-AndroidX scoped provider strictly for updates/BackroomsUnlisted_Update.apk -->
+        <provider
+            android:name="com.backrooms.unlisted.UnlistedApkProvider"
+            android:authorities="com.backrooms.unlisted.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

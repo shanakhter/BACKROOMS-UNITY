@@ -90,6 +90,7 @@ namespace Backrooms.Runtime.Level0
         private FlashlightRig _torch;
         private FlashlightFlickerController _torchFlicker;
         private UnlistedVhsController _vhs;
+        private UnlistedAutoUpdater _updater;
 
         private Volume _globalVolume;
         private ColorAdjustments _colorAdjust;
@@ -187,6 +188,7 @@ namespace Backrooms.Runtime.Level0
 
             WireUiAndHud();
             WireZoomAndVhs();
+            _updater = gameObject.GetComponent<UnlistedAutoUpdater>() ?? gameObject.AddComponent<UnlistedAutoUpdater>();
             ApplyQualityPreset(_ui.QualityPresetIndex);
             PositionCameraForMenu();
             Physics.SyncTransforms();
@@ -947,6 +949,8 @@ namespace Backrooms.Runtime.Level0
             }
 
             _ui?.Render();
+            if (_ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.MainMenu)
+                _updater?.RenderMainMenuBanner();
             if (IsExternalCoopActive != null && IsExternalCoopActive() && _ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.Playing)
             {
                 float sc = Mathf.Clamp(Mathf.Max(1f, Screen.height) / 720f, 1.0f, 2.2f);
