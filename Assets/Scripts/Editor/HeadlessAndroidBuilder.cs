@@ -9,11 +9,13 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Rendering;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
 using Backrooms.Runtime.AI;
 using Backrooms.Runtime.Audio;
 using Backrooms.Runtime.Level0;
-using Backrooms.Runtime.Platform;
 using Backrooms.Runtime.World.A24;
+using Backrooms.Unlisted.Multiplayer;
 using Material = UnityEngine.Material;
 using Matrix4x4 = UnityEngine.Matrix4x4;
 using SerializedObject = UnityEditor.SerializedObject;
@@ -39,7 +41,7 @@ namespace Backrooms.Editor
         private const string ResMatsDir = "Assets/Resources/Materials";
         private const string A24MatsDir = "Assets/Generated/A24/Materials";
         private const string BacteriaGlbPath = "Assets/Resources/Models/Entity/Bacteria.glb";
-        private const string VivoxTempResourcePath = "Assets/Resources/VivoxRuntimeConfig.json";
+        private const string MpPrefabsDir = "Assets/Prefabs/Multiplayer";
 
         public static void BuildApk()
         {
@@ -49,107 +51,98 @@ namespace Backrooms.Editor
             string outputDir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(outputDir)) Directory.CreateDirectory(outputDir);
 
-            bool injectedVivoxConfig = TryWriteTemporaryVivoxConfig();
+            Directory.CreateDirectory("Assets/Scenes");
+            Directory.CreateDirectory(ResMatsDir);
+            Directory.CreateDirectory(A24MatsDir);
+            Directory.CreateDirectory(MpPrefabsDir);
 
-            try
+            ConfigureAndroidPlayerAndAudio();
+            EnsureAlwaysIncludedShaders();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            Material vhsUberMat = BuildVhsUberMaterial($"{ResMatsDir}/M_UnlistedVhsUber.mat");
+            UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
+
+            A24MaterialSet a24Mats = BuildA24Materials();
+            GameObject hazmatPrefab = BuildLowPolyHazmatPlayerPrefab();
+            GameObject matchStatePrefab = BuildMatchStatePrefab();
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.fog = false;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientIntensity = 0f;
+            RenderSettings.ambientSkyColor = Color.black;
+            RenderSettings.ambientEquatorColor = Color.black;
+            RenderSettings.ambientGroundColor = Color.black;
+            RenderSettings.ambientLight = Color.black;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.reflectionIntensity = 0f;
+            RenderSettings.skybox = null;
+
+            GameObject genGo = new GameObject("A24WorldGenerator");
+            A24WorldGenerator gen = genGo.AddComponent<A24WorldGenerator>();
+            gen.liminalWorldShader = Shader.Find("Unlisted/LiminalWorldMap");
+            gen.wallMat = a24Mats.WallMat;
+            gen.carpetMat = a24Mats.CarpetMat;
+            gen.roofMat = a24Mats.RoofMat;
+            gen.concreteMat = a24Mats.ConcreteMat;
+            gen.doorWoodMat = a24Mats.DoorWoodMat;
+            gen.diffuserLitMat = a24Mats.DiffuserLitMat;
+            gen.diffuserDarkMat = a24Mats.DiffuserDarkMat;
+            gen.ballastHumClips = LoadOptionalAudioArray("Assets/Resources/Audio/Ambience/BallastHum");
+            gen.exitDraftClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/ExitDraft.ogg");
+            gen.relayClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/RelayClick.ogg");
+            gen.doorScreechClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/DoorScreech.ogg");
+
+            UnlistedHorrorDirector director = BuildHorrorDirectorAndStalker(out bool usingRealBacteriaGlb);
+            UnlistedMultiplayerCoordinator mpCoord = BuildMultiplayerStack(hazmatPrefab, matchStatePrefab);
+
+            GameObject ctrlGo = new GameObject("BackroomsLevel0Controller");
+            BackroomsLevel0Controller ctrl = ctrlGo.AddComponent<BackroomsLevel0Controller>();
+            ctrl.presetBalanced = urp.Balanced;
+            ctrl.presetHigh = urp.High;
+            ctrl.presetUltra = urp.Ultra;
+            ctrl.rendererDataAssets = urp.RendererDataAssets;
+            ctrl.globalVolumeProfile = urp.GlobalVolume;
+            ctrl.vhsUberMaterial = vhsUberMat;
+            ctrl.worldGenerator = gen;
+            ctrl.horrorDirector = director;
+            ctrl.multiplayerCoordinator = mpCoord;
+            ctrl.footstepClips = LoadFootsteps();
+            ctrl.roomToneLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg");
+            ctrl.entityPresenceLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Presence.ogg");
+            ctrl.entityStingerClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Stinger.ogg");
+            ctrl.entityCatchScream = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/CatchScream.ogg");
+            ctrl.flashlightClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/FlashlightClick.ogg");
+
+            EditorSceneManager.SaveScene(scene, ScenePath);
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+
+            RunT109AssertionsOrThrow(a24Mats, vhsUberMat, director);
+
+            Debug.Log("=== [PHASE 5 / T-109 PRE-BUILD VERIFICATION PASSED] ===");
+            Debug.Log($"  Engine=Continuous A24 (128x128m, 256x256 lightmap, ZERO pop-in, y=0 NavMesh)");
+            Debug.Log($"  WorldShader={gen.liminalWorldShader?.name} | RealBacteriaGLB={usingRealBacteriaGlb} (3.65m uniform)");
+            Debug.Log($"  Multiplayer=UGS Sessions + NGO 2.4 + Vivox 16.8 (ZERO Token Key, ZERO uGUI)");
+            Debug.Log($"  AndroidManifest=RECORD_AUDIO+INTERNET+MODIFY_AUDIO_SETTINGS verified");
+            Debug.Log($"  AudioDiskMB={MeasureDirSizeMb("Assets/Resources/Audio"):F2} MB (budget <= 12.00 MB) | Footsteps={ctrl.footstepClips.Length}");
+            Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name})");
+            Debug.Log("=======================================================");
+
+            BuildPlayerOptions options = new BuildPlayerOptions
             {
-                Directory.CreateDirectory("Assets/Scenes");
-                Directory.CreateDirectory(ResMatsDir);
-                Directory.CreateDirectory(A24MatsDir);
+                scenes = new[] { ScenePath },
+                locationPathName = outputPath,
+                target = BuildTarget.Android,
+                options = BuildOptions.None
+            };
 
-                ConfigureAndroidPlayerAndAudio();
-                EnsureAlwaysIncludedShaders();
-                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-
-                Material vhsUberMat = BuildVhsUberMaterial($"{ResMatsDir}/M_UnlistedVhsUber.mat");
-                UrpSetupBuilder.UrpPresetBundle urp = UrpSetupBuilder.EnsureAllPresets(vhsUberMat);
-
-                // Build real Liminality-textured materials using our seamless Unlisted/LiminalWorldMap shader
-                A24MaterialSet a24Mats = BuildA24Materials();
-
-                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                RenderSettings.fog = false;
-                RenderSettings.ambientMode = AmbientMode.Flat;
-                RenderSettings.ambientIntensity = 0f;
-                RenderSettings.ambientSkyColor = Color.black;
-                RenderSettings.ambientEquatorColor = Color.black;
-                RenderSettings.ambientGroundColor = Color.black;
-                RenderSettings.ambientLight = Color.black;
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-                RenderSettings.reflectionIntensity = 0f;
-                RenderSettings.skybox = null;
-
-                GameObject genGo = new GameObject("A24WorldGenerator");
-                A24WorldGenerator gen = genGo.AddComponent<A24WorldGenerator>();
-                gen.liminalWorldShader = Shader.Find("Unlisted/LiminalWorldMap");
-                gen.wallMat = a24Mats.WallMat;
-                gen.carpetMat = a24Mats.CarpetMat;
-                gen.roofMat = a24Mats.RoofMat;
-                gen.concreteMat = a24Mats.ConcreteMat;
-                gen.doorWoodMat = a24Mats.DoorWoodMat;
-                gen.diffuserLitMat = a24Mats.DiffuserLitMat;
-                gen.diffuserDarkMat = a24Mats.DiffuserDarkMat;
-                gen.ballastHumClips = LoadOptionalAudioArray("Assets/Resources/Audio/Ambience/BallastHum");
-                gen.exitDraftClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/ExitDraft.ogg");
-                gen.relayClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/RelayClick.ogg");
-                gen.doorScreechClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/DoorScreech.ogg");
-
-                UnlistedHorrorDirector director = BuildHorrorDirectorAndStalker(out bool usingRealBacteriaGlb);
-
-                GameObject ctrlGo = new GameObject("BackroomsLevel0Controller");
-                BackroomsLevel0Controller ctrl = ctrlGo.AddComponent<BackroomsLevel0Controller>();
-                ctrl.presetBalanced = urp.Balanced;
-                ctrl.presetHigh = urp.High;
-                ctrl.presetUltra = urp.Ultra;
-                ctrl.rendererDataAssets = urp.RendererDataAssets;
-                ctrl.globalVolumeProfile = urp.GlobalVolume;
-                ctrl.vhsUberMaterial = vhsUberMat;
-                ctrl.worldGenerator = gen;
-                ctrl.horrorDirector = director;
-                ctrl.footstepClips = LoadFootsteps();
-                ctrl.roomToneLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg");
-                ctrl.entityPresenceLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Presence.ogg");
-                ctrl.entityStingerClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Stinger.ogg");
-                ctrl.entityCatchScream = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/CatchScream.ogg");
-                ctrl.flashlightClickClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/SFX/FlashlightClick.ogg");
-
-                EditorSceneManager.SaveScene(scene, ScenePath);
-                EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
-
-                RunT109AssertionsOrThrow(a24Mats, vhsUberMat, director);
-
-                Debug.Log("=== [T-109 PRE-BUILD VERIFICATION PASSED] ===");
-                Debug.Log($"  Engine=Continuous A24 (128x128m, 256x256 RGBA32 2-bounce lightmap, ZERO pop-in, y=0 NavMesh)");
-                Debug.Log($"  WorldShader={gen.liminalWorldShader?.name} | RealBacteriaGLB={usingRealBacteriaGlb}");
-                Debug.Log($"  AmbientZero={RenderSettings.ambientIntensity <= 0.0001f} | FogOff={!RenderSettings.fog}");
-                Debug.Log($"  AudioDiskMB={MeasureDirSizeMb("Assets/Resources/Audio"):F2} MB (budget <= 12.00 MB) | Footsteps={ctrl.footstepClips.Length}");
-                Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name})");
-                Debug.Log("=============================================");
-
-                BuildPlayerOptions options = new BuildPlayerOptions
-                {
-                    scenes = new[] { ScenePath },
-                    locationPathName = outputPath,
-                    target = BuildTarget.Android,
-                    options = BuildOptions.None
-                };
-
-                BuildReport report = BuildPipeline.BuildPlayer(options);
-                if (report.summary.result != BuildResult.Succeeded)
-                {
-                    throw new Exception($"[Backrooms: Unlisted] Android build failed: {report.summary.result} ({report.summary.totalErrors} errors)");
-                }
-                Debug.Log($"[Backrooms: Unlisted] APK built successfully ({report.summary.totalSize} bytes) at: {outputPath}");
-            }
-            finally
+            BuildReport report = BuildPipeline.BuildPlayer(options);
+            if (report.summary.result != BuildResult.Succeeded)
             {
-                if (injectedVivoxConfig && File.Exists(VivoxTempResourcePath))
-                {
-                    File.Delete(VivoxTempResourcePath);
-                    string metaPath = VivoxTempResourcePath + ".meta";
-                    if (File.Exists(metaPath)) File.Delete(metaPath);
-                }
+                throw new Exception($"[Backrooms: Unlisted] Android build failed: {report.summary.result} ({report.summary.totalErrors} errors)");
             }
+            Debug.Log($"[Backrooms: Unlisted] APK built successfully ({report.summary.totalSize} bytes) at: {outputPath}");
         }
 
         private static A24MaterialSet BuildA24Materials()
@@ -227,9 +220,151 @@ namespace Backrooms.Editor
                 throw new Exception("[T-109 ASSERT] M_UnlistedVhsUber.mat missing!");
             if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
                 throw new Exception("[T-109 ASSERT] com.unity.ugui must NOT be present!");
+            string manifest = File.ReadAllText("Assets/Plugins/Android/AndroidManifest.xml");
+            if (!manifest.Contains("RECORD_AUDIO") || !manifest.Contains("INTERNET") || !manifest.Contains("MODIFY_AUDIO_SETTINGS"))
+                throw new Exception("[T-109 ASSERT] AndroidManifest.xml missing required voice/network permissions!");
             float audioMb = MeasureDirSizeMb("Assets/Resources/Audio");
             if (audioMb > 12.0f)
                 throw new Exception($"[T-109 ASSERT] Audio disk budget exceeded: {audioMb:F2} MB > 12.0 MB!");
+        }
+
+        private static GameObject BuildLowPolyHazmatPlayerPrefab()
+        {
+            Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit") ?? Shader.Find("Universal Render Pipeline/Lit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? simpleLit;
+            Material suitMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_Suit.mat", simpleLit, new Color(0.84f, 0.72f, 0.16f, 1f), 0.25f);
+            Material visorMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_Visor.mat", simpleLit, new Color(0.06f, 0.08f, 0.09f, 1f), 0.75f);
+            Material tankMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_Tank.mat", simpleLit, new Color(0.28f, 0.30f, 0.28f, 1f), 0.40f);
+            Material patchMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_Patch.mat", simpleLit, Color.white, 0.12f);
+            Material coneMat = MakeUnlitMat($"{A24MatsDir}/M_Hazmat_BeamCone.mat", unlit, new Color(1f, 0.96f, 0.85f, 0.14f));
+            coneMat.SetFloat("_Surface", 1f);
+            coneMat.SetFloat("_Blend", 2f); // Additive
+            coneMat.SetFloat("_ZWrite", 0f);
+            coneMat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            coneMat.SetInt("_DstBlend", (int)BlendMode.One);
+            coneMat.renderQueue = (int)RenderQueue.Transparent;
+            coneMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            SaveMat(coneMat, $"{A24MatsDir}/M_Hazmat_BeamCone.mat");
+
+            GameObject root = new GameObject("NetworkedHazmatPlayer");
+            root.AddComponent<NetworkObject>();
+            NetworkedHazmatRig rig = root.AddComponent<NetworkedHazmatRig>();
+
+            List<Renderer> body = new List<Renderer>(10);
+            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "Torso", root.transform, new Vector3(0f, 1.15f, 0f), new Vector3(0.46f, 0.48f, 0.32f), suitMat));
+            body.Add(CreateHazmatPart(PrimitiveType.Cube, "OxygenPack", root.transform, new Vector3(0f, 1.24f, -0.24f), new Vector3(0.32f, 0.48f, 0.18f), tankMat));
+
+            GameObject headPivot = new GameObject("HeadPivot");
+            headPivot.transform.SetParent(root.transform, false);
+            headPivot.transform.localPosition = new Vector3(0f, 1.62f, 0f);
+            body.Add(CreateHazmatPart(PrimitiveType.Sphere, "Hood", headPivot.transform, new Vector3(0f, 0.10f, 0f), new Vector3(0.32f, 0.34f, 0.32f), suitMat));
+            body.Add(CreateHazmatPart(PrimitiveType.Cube, "Visor", headPivot.transform, new Vector3(0f, 0.10f, 0.13f), new Vector3(0.22f, 0.14f, 0.08f), visorMat));
+
+            GameObject legL = new GameObject("LegLPivot");
+            legL.transform.SetParent(root.transform, false);
+            legL.transform.localPosition = new Vector3(-0.14f, 0.78f, 0f);
+            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegL", legL.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+
+            GameObject legR = new GameObject("LegRPivot");
+            legR.transform.SetParent(root.transform, false);
+            legR.transform.localPosition = new Vector3(0.14f, 0.78f, 0f);
+            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegR", legR.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+
+            // Diegetic color-coded slot patch (01..06) driven via MaterialPropertyBlock (zero floating text!)
+            Renderer patch = CreateHazmatPart(PrimitiveType.Cube, "SlotPatch", root.transform, new Vector3(0f, 1.32f, 0.17f), new Vector3(0.20f, 0.10f, 0.04f), patchMat);
+
+            // Remote flashlight (STRICT LightShadows.None for locked 60 FPS on Adreno 618!)
+            GameObject torchPivot = new GameObject("TorchPivot");
+            torchPivot.transform.SetParent(root.transform, false);
+            torchPivot.transform.localPosition = new Vector3(0.24f, 1.32f, 0.24f);
+            Light lt = torchPivot.AddComponent<Light>();
+            lt.type = LightType.Spot;
+            lt.color = new Color(1f, 0.96f, 0.88f, 1f);
+            lt.intensity = 1.0f;
+            lt.range = 10.0f;
+            lt.spotAngle = 52f;
+            lt.shadows = LightShadows.None;
+            lt.renderMode = LightRenderMode.ForcePixel;
+
+            GameObject coneGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            coneGo.name = "BeamHint";
+            UnityEngine.Object.DestroyImmediate(coneGo.GetComponent<Collider>());
+            coneGo.transform.SetParent(torchPivot.transform, false);
+            coneGo.transform.localPosition = new Vector3(0f, 0f, 0.22f);
+            coneGo.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+            coneGo.transform.localScale = new Vector3(0.08f, 0.22f, 0.08f);
+            Renderer coneR = coneGo.GetComponent<Renderer>();
+            coneR.sharedMaterial = coneMat;
+            coneR.shadowCastingMode = ShadowCastingMode.Off;
+            coneR.receiveShadows = false;
+
+            rig.bodyRenderers = body.ToArray();
+            rig.vestPatchRenderer = patch;
+            rig.headPivot = headPivot.transform;
+            rig.torchPivot = torchPivot.transform;
+            rig.remoteTorchLight = lt;
+            rig.remoteBeamCone = coneGo;
+            rig.legLPivot = legL.transform;
+            rig.legRPivot = legR.transform;
+
+            string path = $"{MpPrefabsDir}/NetworkedHazmatPlayer.prefab";
+            GameObject saved = PrefabUtility.SaveAsPrefabAsset(root, path);
+            UnityEngine.Object.DestroyImmediate(root);
+            return saved;
+        }
+
+        private static Renderer CreateHazmatPart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = scale;
+            Renderer r = go.GetComponent<Renderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return r;
+        }
+
+        private static GameObject BuildMatchStatePrefab()
+        {
+            GameObject go = new GameObject("UnlistedMatchNetworkState");
+            go.AddComponent<NetworkObject>();
+            go.AddComponent<UnlistedMatchNetworkState>();
+            string path = $"{MpPrefabsDir}/UnlistedMatchNetworkState.prefab";
+            GameObject saved = PrefabUtility.SaveAsPrefabAsset(go, path);
+            UnityEngine.Object.DestroyImmediate(go);
+            return saved;
+        }
+
+        private static UnlistedMultiplayerCoordinator BuildMultiplayerStack(GameObject hazmatPrefab, GameObject matchStatePrefab)
+        {
+            GameObject nmGo = new GameObject("NetworkManager");
+            NetworkManager nm = nmGo.AddComponent<NetworkManager>();
+            UnityTransport utp = nmGo.AddComponent<UnityTransport>();
+            nm.NetworkConfig = new NetworkConfig
+            {
+                NetworkTransport = utp,
+                PlayerPrefab = hazmatPrefab,
+                EnableSceneManagement = false
+            };
+            if (matchStatePrefab != null)
+            {
+                nm.NetworkConfig.Prefabs.Add(new NetworkPrefab { Prefab = matchStatePrefab });
+            }
+
+            GameObject sysGo = new GameObject("UnlistedMultiplayerSystem");
+            UnlistedSessionManager sess = sysGo.AddComponent<UnlistedSessionManager>();
+            UnlistedVivoxProximity vivox = sysGo.AddComponent<UnlistedVivoxProximity>();
+            MimicVoiceBuffer mimic = sysGo.AddComponent<MimicVoiceBuffer>();
+            UnlistedMultiplayerCoordinator coord = sysGo.AddComponent<UnlistedMultiplayerCoordinator>();
+            coord.sessionManager = sess;
+            coord.vivox = vivox;
+            coord.mimicBuffer = mimic;
+            coord.matchStatePrefab = matchStatePrefab != null ? matchStatePrefab.GetComponent<UnlistedMatchNetworkState>() : null;
+            return coord;
         }
 
         private static UnlistedHorrorDirector BuildHorrorDirectorAndStalker(out bool usingRealGlb)
@@ -246,7 +381,7 @@ namespace Backrooms.Editor
             entity.transform.SetParent(dirGo.transform, false);
 
             NavMeshAgent agent = entity.AddComponent<NavMeshAgent>();
-            agent.radius = 0.58f; // Matches NavMesh bake clearance so wide tendrils stay out of walls!
+            agent.radius = 0.60f; // Matches wider uniform 3.65m Bacteria rig cleanly!
             agent.height = 2.15f;
             agent.baseOffset = 0f; // STRICT y=0 grounded onto continuous NavMesh!
             agent.speed = 2.0f;
@@ -322,8 +457,8 @@ namespace Backrooms.Editor
                 Transform shoulderR = FindBoneByContains(model.transform, "shoulder r");
                 Transform headBone = FindBoneByContains(model.transform, "head") ?? FindBoneByContains(model.transform, "neck");
 
-                // CRITICAL T-109d: Tower menacingly at 3.25m tall (1.5m above player's 1.77m eye height, still clears 4.00m low halls!)
-                Vector3 normSize = AlignAndNormalizeModelUpright(model, entity.transform, 3.25f, hipBone, chestBone, shoulderL, shoulderR, out string orientLog);
+                // Uniformly taller & proportionally wider 3.65m titan (equal X/Y/Z scale, zero squashing!)
+                Vector3 normSize = AlignAndNormalizeModelUpright(model, entity.transform, 3.65f, hipBone, chestBone, shoulderL, shoulderR, out string orientLog);
 
                 ai.torsoPivot = chestBone ?? hipBone;
                 ai.headPivot = headBone;
@@ -575,6 +710,17 @@ namespace Backrooms.Editor
             EditorUserBuildSettings.buildAppBundle = false;
             EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
 
+            // Link locked public UGS Production Cloud Project ID (non-secret!)
+            UnityEngine.Object[] psAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
+            if (psAssets != null && psAssets.Length > 0)
+            {
+                SerializedObject psSo = new SerializedObject(psAssets[0]);
+                SerializedProperty cpId = psSo.FindProperty("cloudProjectId");
+                if (cpId != null) cpId.stringValue = UnlistedUgsConfig.ProjectId;
+                psSo.ApplyModifiedPropertiesWithoutUndo();
+                AssetDatabase.SaveAssets();
+            }
+
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 });
 
@@ -704,19 +850,6 @@ namespace Backrooms.Editor
                 if (c != null) list.Add(c);
             }
             return list.ToArray();
-        }
-
-        private static bool TryWriteTemporaryVivoxConfig()
-        {
-            string server = Environment.GetEnvironmentVariable("VIVOX_SERVER");
-            string domain = Environment.GetEnvironmentVariable("VIVOX_DOMAIN");
-            string issuer = Environment.GetEnvironmentVariable("VIVOX_ISSUER");
-            if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(domain) || string.IsNullOrWhiteSpace(issuer))
-                return false;
-            Directory.CreateDirectory("Assets/Resources");
-            var cfg = new VivoxRuntimeConfig { Server = server.Trim(), Domain = domain.Trim(), Issuer = issuer.Trim() };
-            File.WriteAllText(VivoxTempResourcePath, JsonUtility.ToJson(cfg, true));
-            return true;
         }
 
         private static string GetArg(string flag, string fallback)

@@ -63,6 +63,7 @@ namespace Backrooms.Runtime.Level0
         public event Action<bool> OnDevOverlayChanged;
         public event Action OnTorchPressed;
         public event Action OnExitDoorPressed;
+        public event Action OnOpenMultiplayerRequested;
 
         public UiMode Mode { get; private set; } = UiMode.MainMenu;
         public GamePlayMode ActivePlayMode { get; private set; } = GamePlayMode.Endless;
@@ -514,7 +515,7 @@ namespace Backrooms.Runtime.Level0
             y += bh + gap;
 
             if (GUI.Button(new Rect(x, y, colW, bh), "     MULTIPLAYER", _menuBtnStyle))
-                Mode = UiMode.MultiplayerMenu;
+                OnOpenMultiplayerRequested?.Invoke();
             y += bh + gap;
 
             if (GUI.Button(new Rect(x, y, colW, bh), "     SETTINGS", _menuBtnStyle))

@@ -5,6 +5,7 @@ using UnityEngine.Rendering.Universal;
 using Backrooms.Runtime.AI;
 using Backrooms.Runtime.Audio;
 using Backrooms.Runtime.World.A24;
+using Backrooms.Unlisted.Multiplayer;
 using Material = UnityEngine.Material;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
@@ -33,6 +34,9 @@ namespace Backrooms.Runtime.Level0
         [Header("T-109 Continuous A24 World Engine & AI")]
         public A24WorldGenerator worldGenerator;
         public UnlistedHorrorDirector horrorDirector;
+
+        [Header("Phase 5 Co-Op Multiplayer Coordinator")]
+        public UnlistedMultiplayerCoordinator multiplayerCoordinator;
 
         [Header("Audio Assets")]
         public AudioClip[] footstepClips;
@@ -124,6 +128,8 @@ namespace Backrooms.Runtime.Level0
                 worldGenerator = FindFirstObjectByType<A24WorldGenerator>();
             if (horrorDirector == null)
                 horrorDirector = FindFirstObjectByType<UnlistedHorrorDirector>();
+            if (multiplayerCoordinator == null)
+                multiplayerCoordinator = FindFirstObjectByType<UnlistedMultiplayerCoordinator>();
 
             _currentEyeOffset = standingEyeOffset;
             EnsureSteamAudioManager();
@@ -169,8 +175,33 @@ namespace Backrooms.Runtime.Level0
 
             WireUiAndHud();
             WireZoomAndVhs();
+            multiplayerCoordinator?.Initialize(
+                worldGenerator,
+                horrorDirector,
+                _playerTf,
+                _cameraTf,
+                _cam,
+                () => _torch != null && _torch.IsOn,
+                () => _isCrouching,
+                TeleportLocalPlayerForMp);
             ApplyQualityPreset(_ui.QualityPresetIndex);
             PositionCameraForMenu();
+            Physics.SyncTransforms();
+        }
+
+        private void TeleportLocalPlayerForMp(Vector3 pos, float yawDeg, bool enterPlaying, bool isBlackout)
+        {
+            _controller.enabled = false;
+            _playerTf.position = pos;
+            _playerTf.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            _controller.enabled = true;
+            _cameraPitch = 0f;
+            _verticalVel = 0f;
+            if (enterPlaying)
+            {
+                _ui.EnterPlaying(isBlackout ? GamePlayMode.Blackout : GamePlayMode.Endless);
+                _ui.SetModeBanner(isBlackout ? GamePlayMode.Blackout : GamePlayMode.Endless, 1, isBlackout ? 1 : 0);
+            }
             Physics.SyncTransforms();
         }
 
@@ -218,6 +249,7 @@ namespace Backrooms.Runtime.Level0
         private void WireUiAndHud()
         {
             _ui.OnStartModeRequested += mode => StartPlayMode(mode, true);
+            _ui.OnOpenMultiplayerRequested += () => multiplayerCoordinator?.OpenMultiplayerHub();
             _ui.OnRestartRequested += () => StartPlayMode(_ui.ActivePlayMode, true);
             _ui.OnReturnToMainMenu += HandleReturnToMainMenu;
             _ui.OnExitDoorPressed += HandleExitDoorInteract;
@@ -639,10 +671,12 @@ namespace Backrooms.Runtime.Level0
             }
             _ui.ShowExitPrompt = showExit;
 
-            // Feed torch & dread state to Horror Director
+            // Feed torch & crouch stealth state to Horror Director / dynamic Stalker AI
             if (horrorDirector != null && horrorDirector.IsActiveMode)
             {
-                horrorDirector.ReportPlayerTorchState(_torch != null && _torch.IsOn);
+                bool torchOn = _torch != null && _torch.IsOn;
+                horrorDirector.ReportPlayerTorchState(torchOn);
+                horrorDirector.primaryEntity?.SetPlayerStealthState(torchOn, _isCrouching);
                 float threat = horrorDirector.Threat01;
                 // Strict deadzone prevents stray horizontal static lines during calm exploration
                 float vhsPanic = Mathf.InverseLerp(0.45f, 1.0f, threat) * 0.55f;
@@ -818,7 +852,24 @@ namespace Backrooms.Runtime.Level0
 
         private void OnGUI()
         {
+            if (multiplayerCoordinator != null && multiplayerCoordinator.Ui != null &&
+                multiplayerCoordinator.Ui.CurrentScreen != UnlistedMultiplayerUI.MpScreen.Closed)
+            {
+                multiplayerCoordinator.Ui.RenderOverlay(
+                    multiplayerCoordinator.sessionManager,
+                    UnlistedMatchNetworkState.Instance,
+                    multiplayerCoordinator.vivox);
+                return;
+            }
+
             _ui?.Render();
+            if (multiplayerCoordinator != null && multiplayerCoordinator.IsCoopMatchActive && _ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.Playing)
+            {
+                float sc = Mathf.Clamp(Mathf.Max(1f, Screen.height) / 720f, 1.0f, 2.2f);
+                float safeL = Mathf.Max(Screen.safeArea.xMin + 12f, Screen.width * 0.05f);
+                float safeT = Mathf.Max((Screen.height - Screen.safeArea.yMax) + 12f, Screen.height * 0.05f);
+                multiplayerCoordinator.Ui?.RenderInMatchHudExtras(UnlistedMatchNetworkState.Instance, multiplayerCoordinator.vivox, sc, safeL, safeT);
+            }
             if (_hud != null && _hud.ShowDiagnostics && _controller != null)
             {
                 _hud.Render(_playerTf.position, _controller.isGrounded);

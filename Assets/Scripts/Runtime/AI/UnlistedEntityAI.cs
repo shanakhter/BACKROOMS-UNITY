@@ -1,47 +1,62 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
 namespace Backrooms.Runtime.AI
 {
     /// <summary>
-    /// Customized zero-GC Backrooms: Unlisted Stalker AI (ported from Horror AI Toolkit's
-    /// AI.cs + AIactions.cs + soundEmitter.cs):
-    /// - Priority Behaviour Tree: Catch -> Torch Hesitation -> Chase -> Hear Sound -> Search -> Stalk Patrol.
-    /// - Real NavMesh path-length acoustic hearing (footsteps follow corridors, NOT magically through walls!).
-    /// - Torch-beam detection bonus + optional weeping-angel hesitation when first lit directly.
-    /// - Zero dynamic shadows, zero per-frame allocations, cleanly swapped for any future FBX mesh.
+    /// Dynamic human-like Backrooms Stalker & Mimic AI (Phase 5 / T-109):
+    /// - Variable speed curve: Lurk (1.4-1.9) -> Investigate (2.2-2.7) -> Chase Lunge (4.25 m/s burst!)
+    ///   -> Sustained Pursuit (3.35 m/s) -> Fatigue/Corner Check (2.55 m/s) -> Give Up & Retreat!
+    /// - True stealth & hiding window: crouching + torch OFF slashes sight & hearing drastically;
+    ///   breaking LOS around a corner triggers realistic left/right sweep scan & alcove check instead
+    ///   of magically tracking players through walls.
+    /// - Multi-player squad targeting + host-driven MIMIC lure state (triggers muffled teammate voice clips).
+    /// - Smooth, ominous slow head motion (zero frantic bobbing) over real bone rest poses.
+    /// - Zero per-frame heap allocations, strict PathComplete validation, automatic unstuck recovery.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public sealed class UnlistedEntityAI : MonoBehaviour
     {
         public event Action OnPlayerCaught;
+        public event Action<Transform> OnSquadPlayerCaught;
         public event Action OnPlayerSpotted;
+        public event Action<Vector3, Transform> OnMimicLureTriggered;
 
-        [Header("Detection Tuning")]
-        public float sightRangeNormal = 19f;
+        [Header("Detection Tuning (Crouch + Torch OFF = Stealth!)")]
+        public float sightRangeNormal = 17f;
         public float sightRangeTorchOn = 27f;
+        public float sightRangeCrouchStealth = 9.5f;
         public float closeSenseRange = 3.2f;
-        public float fieldOfViewDeg = 128f;
+        public float fieldOfViewDeg = 120f;
         public float catchRange = 1.35f;
-        public float sightCheckInterval = 0.20f;
+        public float sightCheckInterval = 0.18f;
 
-        [Header("Movement Speeds (m/s)")]
-        public float patrolSpeed = 1.85f;
-        public float searchSpeed = 2.50f;
-        public float chaseSpeed = 3.55f; // Slower than player sprint (4.8m/s) so escaping feels fair!
-        public float turnSpeed = 5.0f;
+        [Header("Dynamic Human-Like Speeds (m/s)")]
+        public float lurkSpeed = 1.55f;
+        public float patrolSpeed = 1.95f;
+        public float searchSpeed = 2.45f;
+        public float chaseLungeSpeed = 4.25f;   // 0..3.5s terrifying lunge burst!
+        public float chaseSustainSpeed = 3.35f; // 3.5..9s player sprint (4.8m/s) can outrun & hide!
+        public float chaseFatigueSpeed = 2.55f; // >9s tired heavy search!
+        public float turnSpeed = 4.5f;
 
-        [Header("Search & Stalk Timers")]
-        public float searchDuration = 7.5f;
+        [Header("Search, Sweep Scan & Give-Up Timers")]
+        public float searchDuration = 7.0f;
         public float soundSearchDuration = 5.0f;
-        public float idleDurationMin = 1.5f;
-        public float idleDurationMax = 4.0f;
+        public float sweepPauseDuration = 2.0f;
+        public float giveUpCooldownSeconds = 6.5f;
+        public float idleDurationMin = 1.8f;
+        public float idleDurationMax = 4.8f;
 
         [Header("Backrooms Signature Traits")]
         public bool torchCausesBriefHesitation = true;
-        public float torchHesitationDuration = 0.55f;
-        public float torchHesitationCooldown = 9.0f;
+        public float torchHesitationDuration = 0.65f;
+        public float torchHesitationCooldown = 11.0f;
+        public bool mimicModeEnabled;
+        public float mimicLureCooldown = 24f;
+        public float mimicAmbushRange = 5.5f;
 
         [Header("Visual Rig")]
         public Transform headPivot;
@@ -53,28 +68,40 @@ namespace Backrooms.Runtime.AI
         public bool isFullModelGlb;
 
         public AiBlackboard Blackboard { get; } = new AiBlackboard();
+        public Transform ActiveTarget { get; private set; }
 
         private NavMeshAgent _agent;
         private UnlistedHorrorDirector _director;
         private Transform _playerTf;
         private Camera _playerCam;
+        private readonly List<Transform> _squadTargets = new List<Transform>(6);
         private BTNode _tree;
         private NavMeshPath _pathCache;
 
         private bool _blackoutMode;
         private bool _roomOutageActive;
         private bool _playerTorchOn = true;
+        private bool _playerCrouching;
         private float _sightTimer;
         private float _repathTimer;
         private float _idleTimer;
         private float _hesitationCd;
+        private float _chaseElapsed;
+        private float _sweepTimer;
+        private float _giveUpCd;
+        private float _mimicCd = 14f;
+        private float _mimicWaitTimer;
+        private bool _mimicAmbushArmed;
         private bool _catchFired;
         private bool _wasVisible;
-        private float _swayPhase;
+        private float _stridePhase;
+        private float _headBreathPhase;
         private float _activeGraceTimer;
         private float _progressTimer;
         private float _totalStuckTimer;
         private Vector3 _lastProgressPos;
+        private int _searchWaypointsChecked;
+        private bool _needsSweepAtLastSeen;
 
         private Quaternion _headRestRot = Quaternion.identity;
         private Quaternion _torsoRestRot = Quaternion.identity;
@@ -90,7 +117,7 @@ namespace Backrooms.Runtime.AI
             _agent.autoTraverseOffMeshLink = false;
             _agent.updatePosition = true;
             _agent.updateRotation = false;
-            _agent.stoppingDistance = 0.6f;
+            _agent.stoppingDistance = 0.65f;
 
             if (headPivot != null) _headRestRot = headPivot.localRotation;
             if (torsoPivot != null) _torsoRestRot = torsoPivot.localRotation;
@@ -113,8 +140,12 @@ namespace Backrooms.Runtime.AI
                 new BTAction(DoPauseStare));
 
             BTSequence chaseSeq = new BTSequence(
-                new BTAction((bb, dt) => bb.playerVisibleNow ? BTStatus.Success : BTStatus.Failure),
-                new BTAction(DoChasePlayer));
+                new BTAction((bb, dt) => bb.playerVisibleNow && _giveUpCd <= 0f ? BTStatus.Success : BTStatus.Failure),
+                new BTAction(DoDynamicChasePlayer));
+
+            BTSequence sweepSeq = new BTSequence(
+                new BTAction((bb, dt) => _sweepTimer > 0f ? BTStatus.Success : BTStatus.Failure),
+                new BTAction(DoSweepScan));
 
             BTSequence soundSeq = new BTSequence(
                 new BTAction((bb, dt) => bb.hasRecentlyHeardSound ? BTStatus.Success : BTStatus.Failure),
@@ -124,19 +155,51 @@ namespace Backrooms.Runtime.AI
                 new BTAction((bb, dt) => bb.hasRecentlySeenPlayer ? BTStatus.Success : BTStatus.Failure),
                 new BTAction(DoSearchLastSeen));
 
+            BTSequence mimicSeq = new BTSequence(
+                new BTAction(CheckShouldMimicLure),
+                new BTAction(DoMimicLureAmbush));
+
             BTAction patrolAct = new BTAction(DoStalkPatrol);
 
-            _tree = new BTSelector(catchSeq, hesitateSeq, chaseSeq, soundSeq, searchSeenSeq, patrolAct);
+            _tree = new BTSelector(catchSeq, hesitateSeq, chaseSeq, sweepSeq, soundSeq, searchSeenSeq, mimicSeq, patrolAct);
         }
 
         public void SetTargets(UnlistedHorrorDirector director, Transform player, Camera cam, bool blackoutMode)
         {
             _director = director;
             _playerTf = player;
+            ActiveTarget = player;
             _playerCam = cam;
             _blackoutMode = blackoutMode;
             _roomOutageActive = false;
             _catchFired = false;
+            _squadTargets.Clear();
+            if (player != null) _squadTargets.Add(player);
+        }
+
+        public void SetSquadTargets(IReadOnlyList<Transform> alivePlayers)
+        {
+            _squadTargets.Clear();
+            if (alivePlayers == null) return;
+            for (int i = 0; i < alivePlayers.Count && i < 6; i++)
+            {
+                if (alivePlayers[i] != null) _squadTargets.Add(alivePlayers[i]);
+            }
+            if (_squadTargets.Count > 0 && (ActiveTarget == null || !_squadTargets.Contains(ActiveTarget)))
+                ActiveTarget = _squadTargets[0];
+        }
+
+        public void SetMimicMode(bool enabled)
+        {
+            mimicModeEnabled = enabled;
+            _mimicCd = enabled ? 12f : 999f;
+            _mimicAmbushArmed = false;
+        }
+
+        public void SetPlayerStealthState(bool torchOn, bool crouching)
+        {
+            _playerTorchOn = torchOn;
+            _playerCrouching = crouching;
         }
 
         public void ActivateAt(Vector3 worldPos)
@@ -147,9 +210,16 @@ namespace Backrooms.Runtime.AI
             _idleTimer = 0f;
             _repathTimer = 0f;
             _hesitationCd = 0f;
+            _chaseElapsed = 0f;
+            _sweepTimer = 0f;
+            _giveUpCd = 0f;
+            _mimicWaitTimer = 0f;
+            _mimicAmbushArmed = false;
+            _searchWaypointsChecked = 0;
+            _needsSweepAtLastSeen = false;
             _progressTimer = 0f;
             _totalStuckTimer = 0f;
-            _activeGraceTimer = 4.0f; // Fair spawn grace so player never gets instant-killed!
+            _activeGraceTimer = 4.0f;
             gameObject.SetActive(true);
 
             if (_agent != null)
@@ -175,12 +245,14 @@ namespace Backrooms.Runtime.AI
             else
                 transform.position = worldPos;
             Blackboard.hasTargetPos = false;
+            _mimicAmbushArmed = false;
         }
 
         public void Deactivate()
         {
             Blackboard.Reset();
             _catchFired = false;
+            _mimicAmbushArmed = false;
             if (_agent != null && _agent.isOnNavMesh)
                 _agent.isStopped = true;
             gameObject.SetActive(false);
@@ -194,20 +266,9 @@ namespace Backrooms.Runtime.AI
             Blackboard.timeSinceLastHeard = 0f;
         }
 
-        public void SetPlayerTorchActive(bool on)
-        {
-            _playerTorchOn = on;
-        }
+        public void SetPlayerTorchActive(bool on) => _playerTorchOn = on;
+        public void SetRoomOutageActive(bool outage) => _roomOutageActive = outage;
 
-        public void SetRoomOutageActive(bool outage)
-        {
-            _roomOutageActive = outage;
-        }
-
-        /// <summary>
-        /// Real NavMesh corridor path-length hearing check (ported from AIactions.CalculatePathLength).
-        /// Footsteps only alert the entity if the walking path distance is <= loudnessMeters!
-        /// </summary>
         public void NotifySoundHeard(Vector3 soundPos, float loudnessMeters)
         {
             if (!gameObject.activeInHierarchy || _agent == null || !_agent.isOnNavMesh || loudnessMeters <= 0.5f)
@@ -249,8 +310,13 @@ namespace Backrooms.Runtime.AI
 
         private void Update()
         {
-            if (_playerTf == null || _agent == null || _catchFired)
+            if (_agent == null || _catchFired)
                 return;
+            if (ActiveTarget == null)
+            {
+                if (_playerTf != null) ActiveTarget = _playerTf;
+                else return;
+            }
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0f)
@@ -261,24 +327,340 @@ namespace Backrooms.Runtime.AI
             if (_activeGraceTimer > 0f) _activeGraceTimer -= dt;
             if (_hesitationCd > 0f) _hesitationCd = Mathf.Max(0f, _hesitationCd - dt);
             if (_repathTimer > 0f) _repathTimer -= dt;
+            if (_giveUpCd > 0f) _giveUpCd = Mathf.Max(0f, _giveUpCd - dt);
+            if (_mimicCd > 0f) _mimicCd = Mathf.Max(0f, _mimicCd - dt);
 
             if (Blackboard.timeSinceLastSeen > searchDuration)
+            {
                 Blackboard.hasRecentlySeenPlayer = false;
+                _searchWaypointsChecked = 0;
+            }
             if (Blackboard.timeSinceLastHeard > soundSearchDuration)
                 Blackboard.hasRecentlyHeardSound = false;
 
-            Blackboard.distanceToPlayer = Vector3.Distance(transform.position, _playerTf.position);
+            if (Blackboard.playerVisibleNow)
+                _chaseElapsed += dt;
+            else
+                _chaseElapsed = Mathf.Max(0f, _chaseElapsed - dt * 1.6f);
+
+            Blackboard.distanceToPlayer = Vector3.Distance(transform.position, ActiveTarget.position);
 
             _sightTimer += dt;
             if (_sightTimer >= sightCheckInterval)
             {
                 _sightTimer = 0f;
-                EvaluateSightAndTorch();
+                EvaluateSightAcrossSquad();
             }
 
             _tree?.Tick(Blackboard, dt);
             CheckAndRecoverIfStuck(dt);
-            UpdateFacingAndEerieSway(dt);
+            UpdateFacingAndOminousMotion(dt);
+        }
+
+        private void EvaluateSightAcrossSquad()
+        {
+            Vector3 eye = transform.position + Vector3.up * 2.1f;
+            float detMult = _director != null ? _director.DetectionMultiplier : 1f;
+            float maxRange = (_playerTorchOn ? sightRangeTorchOn : (_playerCrouching ? sightRangeCrouchStealth : sightRangeNormal)) * detMult;
+            if (_roomOutageActive && !_playerTorchOn)
+                maxRange *= 0.65f;
+
+            Transform bestVisible = null;
+            float bestDist = float.MaxValue;
+
+            int count = _squadTargets.Count > 0 ? _squadTargets.Count : 1;
+            for (int i = 0; i < count; i++)
+            {
+                Transform cand = _squadTargets.Count > 0 ? _squadTargets[i] : _playerTf;
+                if (cand == null) continue;
+
+                Vector3 target = cand.position + Vector3.up * 0.55f;
+                Vector3 toPlayer = target - eye;
+                float dist = toPlayer.magnitude;
+                Vector3 dir = dist > 0.001f ? toPlayer / dist : Vector3.forward;
+
+                float effClose = _playerCrouching && !_playerTorchOn ? 2.2f : closeSenseRange;
+                bool inAngle = Vector3.Angle(transform.forward, new Vector3(dir.x, 0f, dir.z)) <= fieldOfViewDeg * 0.5f;
+
+                if (dist <= effClose || (dist <= maxRange && inAngle))
+                {
+                    if (!Physics.Linecast(eye, target, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) ||
+                        hit.transform == cand || hit.transform.IsChildOf(cand))
+                    {
+                        if (dist < bestDist)
+                        {
+                            bestDist = dist;
+                            bestVisible = cand;
+                        }
+                    }
+                }
+            }
+
+            bool visible = bestVisible != null;
+            if (visible)
+            {
+                ActiveTarget = bestVisible;
+                Blackboard.distanceToPlayer = bestDist;
+                _needsSweepAtLastSeen = true;
+                _mimicAmbushArmed = false;
+            }
+            else if (_wasVisible && _needsSweepAtLastSeen)
+            {
+                // Player just broke LOS! Sprint to corner & do realistic head sweep scan instead of cheating!
+                _needsSweepAtLastSeen = false;
+                _searchWaypointsChecked = 0;
+            }
+
+            Blackboard.playerVisibleNow = visible;
+            if (visible && !_wasVisible)
+                OnPlayerSpotted?.Invoke();
+            _wasVisible = visible;
+
+            if (visible && ActiveTarget != null)
+            {
+                Blackboard.lastSeenPlayerPos = ActiveTarget.position;
+                Blackboard.lastSeenPlayerDir = (ActiveTarget.position - transform.position).normalized;
+                Blackboard.hasRecentlySeenPlayer = true;
+                Blackboard.timeSinceLastSeen = 0f;
+            }
+
+            // Detect direct flashlight beam hitting the entity
+            bool beamOnMe = false;
+            if (visible && _playerTorchOn && _playerCam != null && Blackboard.distanceToPlayer <= 14f)
+            {
+                Vector3 toMe = (eye - _playerCam.transform.position).normalized;
+                if (Vector3.Angle(_playerCam.transform.forward, toMe) <= 22f)
+                    beamOnMe = true;
+            }
+            if (beamOnMe && !Blackboard.playerShiningTorchOnMe && torchCausesBriefHesitation && _hesitationCd <= 0f)
+            {
+                Blackboard.torchHesitationTimer = torchHesitationDuration;
+                _hesitationCd = torchHesitationCooldown;
+            }
+            Blackboard.playerShiningTorchOnMe = beamOnMe;
+        }
+
+        private BTStatus CheckCanCatchPlayer(AiBlackboard bb, float dt)
+        {
+            if (_activeGraceTimer > 0f || _giveUpCd > 0f) return BTStatus.Failure;
+            if (bb.distanceToPlayer > catchRange || !bb.playerVisibleNow || ActiveTarget == null)
+                return BTStatus.Failure;
+
+            Vector3 myChest = transform.position + Vector3.up * 1.45f;
+            Vector3 playerChest = ActiveTarget.position + Vector3.up * 0.6f;
+            if (Physics.Linecast(myChest, playerChest, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) &&
+                hit.transform != ActiveTarget && !hit.transform.IsChildOf(ActiveTarget))
+                return BTStatus.Failure;
+
+            return BTStatus.Success;
+        }
+
+        private BTStatus DoCatchPlayer(AiBlackboard bb, float dt)
+        {
+            // In single-player end run; in multiplayer notify host so squad keeps playing!
+            if (_squadTargets.Count <= 1)
+                _catchFired = true;
+
+            if (_agent.isOnNavMesh) _agent.isStopped = true;
+            OnSquadPlayerCaught?.Invoke(ActiveTarget);
+            OnPlayerCaught?.Invoke();
+            // Brief post-catch pause in co-op so monster doesn't instant double-kill overlapping players
+            _activeGraceTimer = 2.6f;
+            _giveUpCd = 3.5f;
+            return BTStatus.Success;
+        }
+
+        private BTStatus CheckTorchHesitation(AiBlackboard bb, float dt)
+        {
+            if (bb.torchHesitationTimer > 0f && bb.distanceToPlayer > 2.4f)
+            {
+                bb.torchHesitationTimer -= dt;
+                return BTStatus.Success;
+            }
+            return BTStatus.Failure;
+        }
+
+        private BTStatus DoPauseStare(AiBlackboard bb, float dt)
+        {
+            if (_agent.isOnNavMesh) _agent.isStopped = true;
+            return BTStatus.Running;
+        }
+
+        private BTStatus DoDynamicChasePlayer(AiBlackboard bb, float dt)
+        {
+            // Human-like variable speed: brief burst lunge -> steady run -> tired drop!
+            float baseSpeed;
+            if (_chaseElapsed < 3.4f)
+                baseSpeed = chaseLungeSpeed;
+            else if (_chaseElapsed < 9.0f)
+                baseSpeed = Mathf.Lerp(chaseLungeSpeed, chaseSustainSpeed, (_chaseElapsed - 3.4f) / 5.6f);
+            else
+                baseSpeed = chaseFatigueSpeed;
+
+            float mult = _director != null ? _director.SpeedMultiplier : 1f;
+            if (_blackoutMode && _roomOutageActive) mult *= 1.08f;
+            float finalSpeed = Mathf.Clamp(baseSpeed * mult, 2.0f, 4.45f); // Always escapable by sprint (4.8m/s)!
+            MoveToward(ActiveTarget.position, finalSpeed, 0.22f);
+            return BTStatus.Running;
+        }
+
+        private BTStatus DoSweepScan(AiBlackboard bb, float dt)
+        {
+            _sweepTimer -= dt;
+            if (_agent.isOnNavMesh) _agent.isStopped = true;
+            // Slow ominous left-right gaze scan searching for hiding player
+            float scanYaw = Mathf.Sin(_sweepTimer * 2.1f) * 32f * dt;
+            transform.Rotate(0f, scanYaw, 0f);
+            return BTStatus.Running;
+        }
+
+        private BTStatus DoInvestigateSound(AiBlackboard bb, float dt)
+        {
+            float mult = _director != null ? _director.SpeedMultiplier : 1f;
+            MoveToward(bb.lastHeardSoundPos, searchSpeed * mult, 0.55f);
+            if (Vector3.Distance(transform.position, bb.lastHeardSoundPos) < 1.8f)
+            {
+                _sweepTimer = sweepPauseDuration * 0.85f;
+                bb.hasRecentlyHeardSound = false;
+            }
+            return BTStatus.Running;
+        }
+
+        private BTStatus DoSearchLastSeen(AiBlackboard bb, float dt)
+        {
+            float mult = _director != null ? _director.SpeedMultiplier : 1f;
+            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 1.9f)
+            {
+                if (_searchWaypointsChecked == 0)
+                {
+                    bb.currentTargetPos = bb.lastSeenPlayerPos;
+                    bb.hasTargetPos = true;
+                    _searchWaypointsChecked = 1;
+                }
+                else if (_searchWaypointsChecked <= 2)
+                {
+                    _sweepTimer = sweepPauseDuration;
+                    _searchWaypointsChecked++;
+                    Vector3 candidate = bb.lastSeenPlayerPos + new Vector3(UnityEngine.Random.Range(-7.5f, 7.5f), 0f, UnityEngine.Random.Range(-7.5f, 7.5f));
+                    if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 5f, NavMesh.AllAreas))
+                    {
+                        bb.currentTargetPos = hit.position;
+                        bb.hasTargetPos = true;
+                    }
+                    else
+                    {
+                        bb.hasTargetPos = false;
+                    }
+                }
+                else
+                {
+                    // Realistic give-up & retreat: reward smart hiding behind pillars/dark corners!
+                    bb.hasRecentlySeenPlayer = false;
+                    bb.hasTargetPos = false;
+                    _searchWaypointsChecked = 0;
+                    _giveUpCd = giveUpCooldownSeconds;
+                    if (_director != null && _director.TryFindOutOfSightNavPoint(22f, 38f, out Vector3 retreatPos))
+                    {
+                        bb.currentTargetPos = retreatPos;
+                        bb.hasTargetPos = true;
+                    }
+                    return BTStatus.Failure;
+                }
+            }
+
+            MoveToward(bb.currentTargetPos, searchSpeed * mult, 0.60f);
+            return BTStatus.Running;
+        }
+
+        private BTStatus CheckShouldMimicLure(AiBlackboard bb, float dt)
+        {
+            if (!mimicModeEnabled || _giveUpCd > 0f) return BTStatus.Failure;
+            if (_mimicAmbushArmed) return BTStatus.Success;
+            if (_mimicCd > 0f || bb.playerVisibleNow || ActiveTarget == null) return BTStatus.Failure;
+            return (bb.distanceToPlayer >= 10f && bb.distanceToPlayer <= 26f) ? BTStatus.Success : BTStatus.Failure;
+        }
+
+        private BTStatus DoMimicLureAmbush(AiBlackboard bb, float dt)
+        {
+            if (!_mimicAmbushArmed)
+            {
+                _mimicAmbushArmed = true;
+                _mimicCd = mimicLureCooldown;
+                _mimicWaitTimer = 9.0f;
+                if (_agent.isOnNavMesh) _agent.isStopped = true;
+                OnMimicLureTriggered?.Invoke(transform.position, ActiveTarget);
+                return BTStatus.Running;
+            }
+
+            _mimicWaitTimer -= dt;
+            if (_mimicWaitTimer <= 0f || bb.distanceToPlayer <= mimicAmbushRange || bb.playerShiningTorchOnMe)
+            {
+                _mimicAmbushArmed = false;
+                if (bb.distanceToPlayer <= mimicAmbushRange || bb.playerShiningTorchOnMe)
+                {
+                    bb.lastSeenPlayerPos = ActiveTarget.position;
+                    bb.hasRecentlySeenPlayer = true;
+                    bb.timeSinceLastSeen = 0f;
+                }
+                return BTStatus.Failure;
+            }
+            if (_agent.isOnNavMesh) _agent.isStopped = true;
+            return BTStatus.Running;
+        }
+
+        private BTStatus DoStalkPatrol(AiBlackboard bb, float dt)
+        {
+            if (_idleTimer > 0f)
+            {
+                _idleTimer -= dt;
+                if (_agent.isOnNavMesh) _agent.isStopped = true;
+                return BTStatus.Running;
+            }
+
+            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 2.0f)
+            {
+                if (_director != null && _director.TrySamplePointInPatrolRing(out Vector3 nextPos, 1f))
+                {
+                    bb.currentTargetPos = nextPos;
+                    bb.hasTargetPos = true;
+                    _idleTimer = UnityEngine.Random.Range(idleDurationMin, idleDurationMax);
+                    return BTStatus.Running;
+                }
+            }
+
+            float mult = _director != null ? _director.SpeedMultiplier : 1f;
+            float sp = (_director != null && _director.Phase == UnlistedHorrorDirector.TensionPhase.Calm) ? lurkSpeed : patrolSpeed;
+            MoveToward(bb.currentTargetPos, sp * mult, 0.9f);
+            return BTStatus.Running;
+        }
+
+        private void MoveToward(Vector3 destination, float speed, float repathInterval)
+        {
+            if (!_agent.isOnNavMesh) return;
+
+            _agent.isStopped = false;
+            _agent.speed = speed;
+            if (_repathTimer <= 0f)
+            {
+                _repathTimer = repathInterval;
+                if (_pathCache == null) _pathCache = new NavMeshPath();
+                if (NavMesh.CalculatePath(transform.position, destination, NavMesh.AllAreas, _pathCache) &&
+                    _pathCache.status == NavMeshPathStatus.PathComplete)
+                {
+                    _agent.SetPath(_pathCache);
+                }
+                else if (NavMesh.SamplePosition(destination, out NavMeshHit hit, 5.0f, NavMesh.AllAreas) &&
+                         NavMesh.CalculatePath(transform.position, hit.position, NavMesh.AllAreas, _pathCache) &&
+                         _pathCache.status == NavMeshPathStatus.PathComplete)
+                {
+                    _agent.SetPath(_pathCache);
+                }
+                else
+                {
+                    Blackboard.hasTargetPos = false;
+                    Blackboard.hasRecentlyHeardSound = false;
+                }
+            }
         }
 
         private void CheckAndRecoverIfStuck(float dt)
@@ -289,7 +671,6 @@ namespace Backrooms.Runtime.AI
                 return;
             }
 
-            // Detect partial/invalid path hugging a wall OR stalled progress < 0.35m over 1.2s
             _progressTimer += dt;
             if (_progressTimer < 1.2f) return;
             _progressTimer = 0f;
@@ -303,7 +684,6 @@ namespace Backrooms.Runtime.AI
             if (moved < 0.35f || badPath)
             {
                 _totalStuckTimer += 1.2f;
-                // First recovery: drop blocked target & immediately pick a clean center-hall waypoint!
                 Blackboard.hasTargetPos = false;
                 Blackboard.hasRecentlyHeardSound = false;
                 _idleTimer = 0f;
@@ -315,7 +695,6 @@ namespace Backrooms.Runtime.AI
                     _agent.SetDestination(escapePt);
                 }
 
-                // Hard failsafe: if somehow wedged >= 3.6s out of player's direct view, relocate cleanly!
                 if (_totalStuckTimer >= 3.6f && !Blackboard.playerVisibleNow && _director != null)
                 {
                     _totalStuckTimer = 0f;
@@ -332,203 +711,7 @@ namespace Backrooms.Runtime.AI
             }
         }
 
-        private void EvaluateSightAndTorch()
-        {
-            Vector3 eye = transform.position + Vector3.up * 1.75f;
-            Vector3 target = _playerTf.position + Vector3.up * 0.55f;
-            Vector3 toPlayer = target - eye;
-            float dist = toPlayer.magnitude;
-            Vector3 dir = dist > 0.001f ? toPlayer / dist : Vector3.forward;
-
-            float detMult = _director != null ? _director.DetectionMultiplier : 1f;
-            float maxRange = (_playerTorchOn ? sightRangeTorchOn : sightRangeNormal) * detMult;
-            if (_roomOutageActive && !_playerTorchOn)
-                maxRange *= 0.65f;
-
-            bool inAngle = Vector3.Angle(transform.forward, new Vector3(dir.x, 0f, dir.z)) <= fieldOfViewDeg * 0.5f;
-            bool visible = false;
-
-            if (dist <= closeSenseRange || (dist <= maxRange && inAngle))
-            {
-                if (!Physics.Linecast(eye, target, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) ||
-                    hit.transform == _playerTf || hit.transform.IsChildOf(_playerTf))
-                {
-                    visible = true;
-                }
-            }
-
-            Blackboard.playerVisibleNow = visible;
-            if (visible && !_wasVisible)
-                OnPlayerSpotted?.Invoke();
-            _wasVisible = visible;
-            if (visible)
-            {
-                Blackboard.lastSeenPlayerPos = _playerTf.position;
-                Blackboard.lastSeenPlayerDir = (_playerTf.position - transform.position).normalized;
-                Blackboard.hasRecentlySeenPlayer = true;
-                Blackboard.timeSinceLastSeen = 0f;
-            }
-
-            // Detect direct flashlight beam hitting the entity
-            bool beamOnMe = false;
-            if (visible && _playerTorchOn && _playerCam != null && dist <= 13f)
-            {
-                Vector3 toMe = (eye - _playerCam.transform.position).normalized;
-                if (Vector3.Angle(_playerCam.transform.forward, toMe) <= 22f)
-                    beamOnMe = true;
-            }
-            if (beamOnMe && !Blackboard.playerShiningTorchOnMe && torchCausesBriefHesitation && _hesitationCd <= 0f)
-            {
-                Blackboard.torchHesitationTimer = torchHesitationDuration;
-                _hesitationCd = torchHesitationCooldown;
-            }
-            Blackboard.playerShiningTorchOnMe = beamOnMe;
-        }
-
-        private BTStatus CheckCanCatchPlayer(AiBlackboard bb, float dt)
-        {
-            if (_activeGraceTimer > 0f) return BTStatus.Failure;
-            if (bb.distanceToPlayer > catchRange || !bb.playerVisibleNow || _playerTf == null)
-                return BTStatus.Failure;
-
-            // Extra torso-to-torso linecast prevents unfair kills through walls/pillars!
-            Vector3 myChest = transform.position + Vector3.up * 1.25f;
-            Vector3 playerChest = _playerTf.position + Vector3.up * 0.6f;
-            if (Physics.Linecast(myChest, playerChest, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) &&
-                hit.transform != _playerTf && !hit.transform.IsChildOf(_playerTf))
-                return BTStatus.Failure;
-
-            return BTStatus.Success;
-        }
-
-        private BTStatus DoCatchPlayer(AiBlackboard bb, float dt)
-        {
-            _catchFired = true;
-            if (_agent.isOnNavMesh)
-                _agent.isStopped = true;
-            OnPlayerCaught?.Invoke();
-            return BTStatus.Success;
-        }
-
-        private BTStatus CheckTorchHesitation(AiBlackboard bb, float dt)
-        {
-            if (bb.torchHesitationTimer > 0f && bb.distanceToPlayer > 2.2f)
-            {
-                bb.torchHesitationTimer -= dt;
-                return BTStatus.Success;
-            }
-            return BTStatus.Failure;
-        }
-
-        private BTStatus DoPauseStare(AiBlackboard bb, float dt)
-        {
-            if (_agent.isOnNavMesh)
-                _agent.isStopped = true;
-            return BTStatus.Running;
-        }
-
-        private BTStatus DoChasePlayer(AiBlackboard bb, float dt)
-        {
-            float mult = _director != null ? _director.SpeedMultiplier : 1f;
-            if (_blackoutMode && _roomOutageActive)
-                mult *= 1.15f;
-            MoveToward(_playerTf.position, chaseSpeed * mult, 0.25f);
-            return BTStatus.Running;
-        }
-
-        private BTStatus DoInvestigateSound(AiBlackboard bb, float dt)
-        {
-            float mult = _director != null ? _director.SpeedMultiplier : 1f;
-            MoveToward(bb.lastHeardSoundPos, searchSpeed * mult, 0.55f);
-            if (Vector3.Distance(transform.position, bb.lastHeardSoundPos) < 1.6f)
-            {
-                bb.timeSinceLastHeard = Mathf.Max(bb.timeSinceLastHeard, soundSearchDuration - 1.5f);
-            }
-            return BTStatus.Running;
-        }
-
-        private BTStatus DoSearchLastSeen(AiBlackboard bb, float dt)
-        {
-            float mult = _director != null ? _director.SpeedMultiplier : 1f;
-            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 1.7f)
-            {
-                Vector3 candidate = bb.lastSeenPlayerPos + new Vector3(UnityEngine.Random.Range(-6f, 6f), 0f, UnityEngine.Random.Range(-6f, 6f));
-                if (NavMesh.SamplePosition(candidate, out NavMeshHit hit, 5f, NavMesh.AllAreas))
-                {
-                    bb.currentTargetPos = hit.position;
-                    bb.hasTargetPos = true;
-                }
-                else
-                {
-                    bb.currentTargetPos = bb.lastSeenPlayerPos;
-                    bb.hasTargetPos = true;
-                }
-            }
-            MoveToward(bb.currentTargetPos, searchSpeed * mult, 0.65f);
-            return BTStatus.Running;
-        }
-
-        private BTStatus DoStalkPatrol(AiBlackboard bb, float dt)
-        {
-            if (_idleTimer > 0f)
-            {
-                _idleTimer -= dt;
-                if (_agent.isOnNavMesh)
-                    _agent.isStopped = true;
-                return BTStatus.Running;
-            }
-
-            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 1.8f)
-            {
-                if (_director != null && _director.TrySamplePointInPatrolRing(out Vector3 nextPos, 1f))
-                {
-                    bb.currentTargetPos = nextPos;
-                    bb.hasTargetPos = true;
-                    _idleTimer = UnityEngine.Random.Range(idleDurationMin, idleDurationMax);
-                    return BTStatus.Running;
-                }
-            }
-
-            float mult = _director != null ? _director.SpeedMultiplier : 1f;
-            MoveToward(bb.currentTargetPos, patrolSpeed * mult, 0.9f);
-            return BTStatus.Running;
-        }
-
-        private void MoveToward(Vector3 destination, float speed, float repathInterval)
-        {
-            if (!_agent.isOnNavMesh)
-                return;
-
-            _agent.isStopped = false;
-            _agent.speed = speed;
-            if (_repathTimer <= 0f)
-            {
-                _repathTimer = repathInterval;
-                if (_pathCache == null) _pathCache = new NavMeshPath();
-                if (NavMesh.CalculatePath(transform.position, destination, NavMesh.AllAreas, _pathCache) &&
-                    _pathCache.status == NavMeshPathStatus.PathComplete)
-                {
-                    _agent.SetPath(_pathCache);
-                }
-                else
-                {
-                    // Never push nose straight into a wall for an unreachable/partial goal!
-                    if (NavMesh.SamplePosition(destination, out NavMeshHit hit, 5.0f, NavMesh.AllAreas) &&
-                        NavMesh.CalculatePath(transform.position, hit.position, NavMesh.AllAreas, _pathCache) &&
-                        _pathCache.status == NavMeshPathStatus.PathComplete)
-                    {
-                        _agent.SetPath(_pathCache);
-                    }
-                    else
-                    {
-                        Blackboard.hasTargetPos = false;
-                        Blackboard.hasRecentlyHeardSound = false;
-                    }
-                }
-            }
-        }
-
-        private void UpdateFacingAndEerieSway(float dt)
+        private void UpdateFacingAndOminousMotion(float dt)
         {
             Vector3 desired = _agent.desiredVelocity;
             desired.y = 0f;
@@ -537,59 +720,51 @@ namespace Backrooms.Runtime.AI
                 Quaternion targetRot = Quaternion.LookRotation(desired.normalized);
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-turnSpeed * dt));
             }
-            else if (Blackboard.playerVisibleNow && _playerTf != null)
+            else if (Blackboard.playerVisibleNow && ActiveTarget != null)
             {
-                Vector3 toP = _playerTf.position - transform.position;
+                Vector3 toP = ActiveTarget.position - transform.position;
                 toP.y = 0f;
                 if (toP.sqrMagnitude > 0.01f)
                 {
                     Quaternion targetRot = Quaternion.LookRotation(toP.normalized);
-                    transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-turnSpeed * 1.4f * dt));
+                    transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-turnSpeed * 1.2f * dt));
                 }
             }
 
             float speedRatio = (_agent != null && _agent.isOnNavMesh) ? Mathf.Clamp01(_agent.velocity.magnitude / Mathf.Max(0.5f, patrolSpeed)) : 0f;
-            float animRate = Blackboard.playerVisibleNow ? 8.2f : (speedRatio > 0.1f ? 4.4f : 1.4f);
-            _swayPhase += dt * animRate;
+            _stridePhase += dt * (speedRatio > 0.1f ? (1.8f + speedRatio * 1.9f) : 0.7f);
+            // Decoupled slow eerie head rhythm (zero frantic up/down vibration!)
+            _headBreathPhase += dt * (Blackboard.playerVisibleNow ? 1.45f : 0.82f);
 
             if (torsoPivot != null)
             {
-                // Uncanny crooked stop-motion lean + jerky breathing twitch (additive over bone rest pose!)
-                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 6f : 2.5f) : (Blackboard.playerVisibleNow ? 18f : 11f);
-                float lunge = Mathf.Sin(_swayPhase * 2.0f) * (speedRatio * (isFullModelGlb ? 3.5f : 4.5f));
-                float tilt = Mathf.Sin(_swayPhase * 0.9f) * (isFullModelGlb ? (Blackboard.playerShiningTorchOnMe ? 5f : 3f) : (Blackboard.playerShiningTorchOnMe ? 9f : 5.5f));
-                torsoPivot.localRotation = _torsoRestRot * Quaternion.Euler(leanFwd + lunge, 0f, tilt);
+                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 4.5f : 2.0f) : (Blackboard.playerVisibleNow ? 14f : 8f);
+                float breathe = Mathf.Sin(_headBreathPhase) * (isFullModelGlb ? 1.6f : 2.5f);
+                float tilt = Mathf.Sin(_headBreathPhase * 0.65f) * (isFullModelGlb ? 2.2f : 3.5f);
+                torsoPivot.localRotation = _torsoRestRot * Quaternion.Euler(leanFwd + breathe, 0f, tilt);
             }
 
             if (legLPivot != null && legRPivot != null)
             {
-                float stride = speedRatio * (isFullModelGlb ? 14f : 24f);
-                legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * stride, 0f, isFullModelGlb ? 0f : -4f);
-                legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * stride * 0.85f, 0f, isFullModelGlb ? 0f : 5f);
+                float stride = speedRatio * (isFullModelGlb ? 12f : 20f);
+                legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_stridePhase) * stride, 0f, 0f);
+                legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_stridePhase) * stride * 0.85f, 0f, 0f);
             }
 
             if (armLPivot != null && armRPivot != null)
             {
-                float swing = speedRatio * (isFullModelGlb ? 8f : 18f) + (Blackboard.playerVisibleNow ? 6f : 0f);
-                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_swayPhase) * swing, 0f, Mathf.Cos(_swayPhase * 1.7f) * (isFullModelGlb ? 4f : 6f));
-                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_swayPhase) * swing * 0.9f, 0f, -Mathf.Cos(_swayPhase * 1.3f) * (isFullModelGlb ? 4f : 6f));
+                float swing = speedRatio * (isFullModelGlb ? 6f : 14f);
+                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_stridePhase) * swing, 0f, Mathf.Cos(_headBreathPhase * 0.8f) * 2.5f);
+                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_stridePhase) * swing * 0.9f, 0f, -Mathf.Cos(_headBreathPhase * 0.7f) * 2.5f);
             }
 
             if (headPivot != null)
             {
-                if (isFullModelGlb)
-                {
-                    float sway = Mathf.Sin(_swayPhase * 0.95f) * (Blackboard.playerVisibleNow ? 6.5f : 3.0f);
-                    float twitch = Blackboard.playerShiningTorchOnMe ? Mathf.Sin(_swayPhase * 7.0f) * 10f : 0f;
-                    headPivot.localRotation = _headRestRot * Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 3.0f, sway, twitch + Mathf.Cos(_swayPhase * 1.1f) * 2.5f);
-                }
-                else
-                {
-                    float twitch = Blackboard.playerShiningTorchOnMe
-                        ? Mathf.Sin(_swayPhase * 6.5f) * 14f
-                        : Mathf.Sin(_swayPhase * 1.3f) * (Blackboard.playerVisibleNow ? 9f : 5f);
-                    headPivot.localRotation = _headRestRot * Quaternion.Euler(Mathf.Cos(_swayPhase * 0.7f) * 4.5f, twitch * 0.6f, twitch);
-                }
+                // Slow heavy creepy tilt instead of fast bobbing!
+                float slowPitch = Mathf.Sin(_headBreathPhase * 0.6f) * 2.0f;
+                float slowYaw = Mathf.Sin(_headBreathPhase * 0.45f) * (Blackboard.playerVisibleNow ? 4.0f : 2.5f);
+                float eerieTilt = Mathf.Cos(_headBreathPhase * 0.55f) * (Blackboard.playerShiningTorchOnMe ? 7.5f : 3.8f);
+                headPivot.localRotation = _headRestRot * Quaternion.Euler(slowPitch, slowYaw, eerieTilt);
             }
         }
     }
