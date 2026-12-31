@@ -23,47 +23,38 @@ namespace Backrooms.Unlisted.Multiplayer
         public UnlistedMultiplayerUI Ui { get; private set; }
         public bool IsCoopMatchActive { get; private set; }
 
+        private BackroomsLevel0Controller _ctrl;
         private A24WorldGenerator _worldGen;
         private UnlistedHorrorDirector _director;
         private UnlistedMatchNetworkState _activeMatchState;
-        private Action<Vector3, float, bool, bool> _onTeleportLocalPlayer;
-        private Func<bool> _getTorchOn;
-        private Func<bool> _getCrouching;
-        private Transform _localPlayerTf;
-        private Transform _localCamTf;
-        private Camera _localCam;
+        private bool _initialized;
         private bool _localReady;
         private bool _worldReadySent;
         private float _exitEvaluateArmed;
         private readonly List<Transform> _aliveSquadScratch = new List<Transform>(6);
         private float _aiTargetSyncTimer;
 
-        public void Initialize(
-            A24WorldGenerator worldGen,
-            UnlistedHorrorDirector director,
-            Transform localPlayer,
-            Transform localCamTf,
-            Camera localCam,
-            Func<bool> getTorchOn,
-            Func<bool> getCrouching,
-            Action<Vector3, float, bool, bool> teleportLocalPlayer)
+        private void Start()
         {
-            _worldGen = worldGen;
-            _director = director;
-            _localPlayerTf = localPlayer;
-            _localCamTf = localCamTf;
-            _localCam = localCam;
-            _getTorchOn = getTorchOn;
-            _getCrouching = getCrouching;
-            _onTeleportLocalPlayer = teleportLocalPlayer;
+            TryAutoBind();
+        }
+
+        private void TryAutoBind()
+        {
+            if (_initialized) return;
+            _ctrl = FindFirstObjectByType<BackroomsLevel0Controller>();
+            if (_ctrl == null || _ctrl.LocalPlayerTransform == null || _ctrl.LocalCamera == null) return;
+
+            _initialized = true;
+            _worldGen = _ctrl.worldGenerator;
+            _director = _ctrl.horrorDirector;
 
             if (sessionManager == null) sessionManager = FindFirstObjectByType<UnlistedSessionManager>() ?? gameObject.AddComponent<UnlistedSessionManager>();
             if (vivox == null) vivox = FindFirstObjectByType<UnlistedVivoxProximity>() ?? gameObject.AddComponent<UnlistedVivoxProximity>();
             if (mimicBuffer == null) mimicBuffer = FindFirstObjectByType<MimicVoiceBuffer>() ?? gameObject.AddComponent<MimicVoiceBuffer>();
 
-            vivox.BindLocalCamera(_localCamTf);
-            mimicBuffer.BindListener(_localCamTf);
-
+            vivox.BindLocalCamera(_ctrl.LocalCameraTransform);
+            mimicBuffer.BindListener(_ctrl.LocalCameraTransform);
             sessionManager.OnDisconnectedNotice += HandleDisconnectAbort;
 
             Ui = new UnlistedMultiplayerUI();
@@ -77,6 +68,12 @@ namespace Backrooms.Unlisted.Multiplayer
             Ui.OnStartTapeRequested += HandleStartTape;
             Ui.OnPlayAgainRequested += HandlePlayAgain;
 
+            _ctrl.OnOpenMultiplayerRequested += OpenMultiplayerHub;
+            _ctrl.IsExternalOverlayActive = () => Ui != null && Ui.CurrentScreen != UnlistedMultiplayerUI.MpScreen.Closed;
+            _ctrl.OnDrawExternalOverlay = () => Ui?.RenderOverlay(sessionManager, UnlistedMatchNetworkState.Instance, vivox);
+            _ctrl.IsExternalCoopActive = () => IsCoopMatchActive;
+            _ctrl.OnDrawExternalInMatchHud = (sc, safeL, safeT) => Ui?.RenderInMatchHudExtras(UnlistedMatchNetworkState.Instance, vivox, sc, safeL, safeT);
+
             if (_director != null && _director.primaryEntity != null)
             {
                 _director.primaryEntity.OnMimicLureTriggered += HandleHostMimicLure;
@@ -86,6 +83,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void OnDestroy()
         {
+            if (_ctrl != null) _ctrl.OnOpenMultiplayerRequested -= OpenMultiplayerHub;
             if (sessionManager != null) sessionManager.OnDisconnectedNotice -= HandleDisconnectAbort;
             if (_director != null && _director.primaryEntity != null)
             {
@@ -222,7 +220,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
             if (_worldGen != null)
             {
-                _worldGen.GenerateWorld(mapSeed, 1, _localCamTf, mode == UnlistedMultiplayerMode.Blackout);
+                _worldGen.GenerateWorld(mapSeed, 1, _ctrl != null ? _ctrl.LocalCameraTransform : null, mode == UnlistedMultiplayerMode.Blackout);
                 _worldGen.SetAllChunksLit(true);
             }
 
@@ -230,7 +228,7 @@ namespace Backrooms.Unlisted.Multiplayer
             byte slot = 1;
             _activeMatchState?.GetLocalSlot(out slot);
             Vector3 spawnPos = ComputeSlotSpawn(mode, slot);
-            _onTeleportLocalPlayer?.Invoke(spawnPos, (slot - 1) * 60f, true, false);
+            _ctrl?.TeleportLocalPlayerForMp(spawnPos, (slot - 1) * 60f, true, mode == UnlistedMultiplayerMode.Blackout);
 
             if (mode == UnlistedMultiplayerMode.Mimic)
             {
@@ -281,10 +279,10 @@ namespace Backrooms.Unlisted.Multiplayer
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed;
             _exitEvaluateArmed = 0f;
 
-            if (sessionManager.IsHost && _director != null)
+            if (sessionManager.IsHost && _director != null && _ctrl != null)
             {
                 UnlistedMultiplayerMode mode = (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value;
-                _director.ConfigureForMode(true, mode == UnlistedMultiplayerMode.Blackout, _localPlayerTf, _localCam);
+                _director.ConfigureForMode(true, mode == UnlistedMultiplayerMode.Blackout, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
                 _director.primaryEntity?.SetMimicMode(mode == UnlistedMultiplayerMode.Mimic);
             }
         }
@@ -312,7 +310,8 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             IsCoopMatchActive = false;
             mimicBuffer?.WipeAllBuffers();
-            _director?.ConfigureForMode(false, false, _localPlayerTf, _localCam);
+            if (_ctrl != null)
+                _director?.ConfigureForMode(false, false, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.VcrStopSummary;
         }
 
@@ -353,6 +352,12 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void Update()
         {
+            if (!_initialized)
+            {
+                TryAutoBind();
+                if (!_initialized) return;
+            }
+
             if (sessionManager != null && sessionManager.IsInSession)
             {
                 BindMatchStateIfReady();
@@ -367,7 +372,9 @@ namespace Backrooms.Unlisted.Multiplayer
                 }
             }
 
-            if (!IsCoopMatchActive || _activeMatchState == null || _localPlayerTf == null) return;
+            Transform localTf = _ctrl != null ? _ctrl.LocalPlayerTransform : null;
+            Transform camTf = _ctrl != null ? _ctrl.LocalCameraTransform : null;
+            if (!IsCoopMatchActive || _activeMatchState == null || localTf == null || camTf == null) return;
 
             // Push local player state to own NetworkedHazmatRig (~18 Hz)
             for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
@@ -375,16 +382,14 @@ namespace Backrooms.Unlisted.Multiplayer
                 NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
                 if (rig != null && rig.IsOwner)
                 {
-                    rig.BindLocalSources(_localPlayerTf, _localCamTf);
-                    bool torch = _getTorchOn != null && _getTorchOn();
-                    bool crouch = _getCrouching != null && _getCrouching();
-                    rig.PushLocalState(_localPlayerTf.position, _localPlayerTf.eulerAngles.y, _localCamTf.localEulerAngles.x, torch, 0f, crouch);
+                    rig.BindLocalSources(localTf, camTf);
+                    rig.PushLocalState(localTf.position, localTf.eulerAngles.y, camTf.localEulerAngles.x, _ctrl.LocalTorchIsOn, _ctrl.LocalMoveSpeed, _ctrl.LocalIsCrouching);
                     break;
                 }
             }
 
             // Detect player stepping into Exit doorway zone -> start authoritative 5.0s countdown!
-            if (_worldGen != null && Vector3.Distance(_localPlayerTf.position, _worldGen.ExitDoorWorldPosition) <= 3.2f)
+            if (_worldGen != null && Vector3.Distance(localTf.position, _worldGen.ExitDoorWorldPosition) <= 3.2f)
             {
                 _activeMatchState.NotifyPlayerEnteredExitServerRpc();
             }

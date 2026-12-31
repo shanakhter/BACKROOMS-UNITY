@@ -107,7 +107,6 @@ namespace Backrooms.Editor
             ctrl.vhsUberMaterial = vhsUberMat;
             ctrl.worldGenerator = gen;
             ctrl.horrorDirector = director;
-            ctrl.multiplayerCoordinator = mpCoord;
             ctrl.footstepClips = LoadFootsteps();
             ctrl.roomToneLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/RoomTone_Loop.ogg");
             ctrl.entityPresenceLoop = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Entity/Presence.ogg");

@@ -4,6 +4,8 @@
   "references": [
     "Backrooms.Core",
     "Backrooms.Runtime",
+    "Backrooms.Unlisted.Multiplayer",
+    "Unity.Netcode.Runtime",
     "Unity.RenderPipelines.Core.Runtime",
     "Unity.RenderPipelines.Universal.Runtime",
     "Whinarn.UnityMeshSimplifier.Runtime",
