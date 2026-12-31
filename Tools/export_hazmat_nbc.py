@@ -12,15 +12,13 @@ LOD1_TARGET_TRIS = 10000
 os.makedirs(OUT_DIR, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=os.path.abspath(BLEND_PATH))
 
-# Explicitly enable FBX exporter addon (Ubuntu headless Blender leaves it unloaded by default!)
-fbx_ok = False
+# Explicitly enable glTF2 exporter addon (already battle-tested with glTFast 6.22.0 in Unity 6000.7!)
 try:
-    addon_utils.enable("io_scene_fbx", default_set=True, persistent=True)
-    props = list(bpy.ops.export_scene.fbx.get_rna_type().properties.keys())
-    print(f"io_scene_fbx enabled | props ({len(props)}): {props[:20]}")
-    fbx_ok = "use_selection" in props
+    addon_utils.enable("io_scene_gltf2", default_set=True, persistent=True)
 except Exception as exc:
-    print(f"io_scene_fbx enable note: {exc}")
+    print(f"io_scene_gltf2 enable note: {exc}")
+gltf_props = list(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
+print(f"io_scene_gltf2 enabled | props ({len(gltf_props)}): {gltf_props[:25]}")
 
 scene = bpy.context.scene
 print("=== BLEND SCENE SUMMARY ===")
@@ -118,34 +116,27 @@ def duplicate_and_decimate_and_export(tag, target_tris, out_fbx):
     bpy.context.view_layer.objects.active = armatures[0] if armatures else created_copies[0]
 
     has_actions = len(bpy.data.actions) > 0
-    if not fbx_ok:
-        avail = [m.__name__ for m in addon_utils.modules() if "fbx" in m.__name__.lower() or "gltf" in m.__name__.lower()]
-        raise RuntimeError(f"io_scene_fbx missing 'use_selection' (available exporters: {avail})")
-
-    valid_props = set(bpy.ops.export_scene.fbx.get_rna_type().properties.keys())
+    valid_props = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
     raw_kwargs = dict(
         filepath=os.path.abspath(out_fbx),
+        export_format="GLB",
         use_selection=True,
-        object_types={"ARMATURE", "MESH"},
-        use_mesh_modifiers=False,
-        apply_unit_scale=True,
-        global_scale=1.0,
-        axis_forward="-Z",
-        axis_up="Y",
-        mesh_smooth_type="FACE",
-        add_leaf_bones=False,
-        primary_bone_axis="Y",
-        secondary_bone_axis="X",
-        bake_anim=has_actions,
-        bake_anim_use_nla_strips=False,
-        bake_anim_use_all_actions=has_actions,
-        path_mode="STRIP",
+        export_apply=False,            # Keep Armature modifier & skin weights 100% intact!
+        export_yup=True,
+        export_normals=True,
+        export_texcoords=True,
+        export_materials="PLACEHOLDER", # Keep exact slot names without embedding duplicate 4K PNGs
+        export_skins=True,
+        export_all_influences=False,
+        export_cameras=False,
+        export_lights=False,
+        export_animations=has_actions,
     )
     filtered_kwargs = {k: v for k, v in raw_kwargs.items() if k in valid_props}
     dropped = [k for k in raw_kwargs if k not in valid_props]
     if dropped:
-        print(f"  Note: dropped unsupported FBX kwargs for this Blender version: {dropped}")
-    bpy.ops.export_scene.fbx(**filtered_kwargs)
+        print(f"  Note: dropped unsupported glTF kwargs for Blender 5: {dropped}")
+    bpy.ops.export_scene.gltf(**filtered_kwargs)
     print(f"  Exported {out_fbx} ({os.path.getsize(out_fbx) / 1048576:.2f} MB)")
 
     # Remove temporary duplicates so next LOD derives cleanly from pristine source
@@ -157,8 +148,8 @@ def duplicate_and_decimate_and_export(tag, target_tris, out_fbx):
 
     return final_tris
 
-lod0_path = os.path.join(OUT_DIR, "Hazmat_NBC_LOD0.fbx")
-lod1_path = os.path.join(OUT_DIR, "Hazmat_NBC_LOD1.fbx")
+lod0_path = os.path.join(OUT_DIR, "Hazmat_NBC_LOD0.glb")
+lod1_path = os.path.join(OUT_DIR, "Hazmat_NBC_LOD1.glb")
 lod0_tris = duplicate_and_decimate_and_export("LOD0", LOD0_TARGET_TRIS, lod0_path)
 lod1_tris = duplicate_and_decimate_and_export("LOD1", LOD1_TARGET_TRIS, lod1_path)
 
@@ -166,7 +157,7 @@ mat_names = sorted({m.name for o in mesh_objs for m in o.data.materials if m})
 report = {
     "armatures": [a.name for a in armatures],
     "boneCount": len(bone_names),
-    "bonesSample": bone_names[:60],
+    "allBones": bone_names,
     "actions": actions,
     "materials": mat_names,
     "rawTris": raw_tris,

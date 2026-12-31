@@ -256,8 +256,10 @@ namespace Backrooms.Editor
             visualRoot.transform.localPosition = new Vector3(0f, -1.00f, 0f);
 
             List<Renderer> body = new List<Renderer>(16);
-            GameObject hazmatLod0 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD0.fbx");
-            GameObject hazmatLod1 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD1.fbx");
+            GameObject hazmatLod0 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD0.glb")
+                ?? AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD0.fbx");
+            GameObject hazmatLod1 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD1.glb")
+                ?? AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD1.fbx");
             bool usingRealHazmat = false;
             Transform headPivotTf = null;
 
