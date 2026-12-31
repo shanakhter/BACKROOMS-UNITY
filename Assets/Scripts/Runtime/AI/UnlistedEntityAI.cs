@@ -55,6 +55,8 @@ namespace Backrooms.Runtime.AI
         public float torchHesitationDuration = 0.65f;
         public float torchHesitationCooldown = 11.0f;
         public bool mimicModeEnabled;
+        public bool isCoopMatch;
+        public bool isNetworkReplica;
         public float mimicLureCooldown = 24f;
         public float mimicAmbushRange = 5.5f;
 
@@ -69,12 +71,16 @@ namespace Backrooms.Runtime.AI
 
         public AiBlackboard Blackboard { get; } = new AiBlackboard();
         public Transform ActiveTarget { get; private set; }
+        public float CurrentHorizontalSpeed => (_agent != null && _agent.enabled && _agent.isOnNavMesh) ? _agent.velocity.magnitude : 0f;
+        public bool IsChasingVisible => Blackboard.playerVisibleNow;
 
         private NavMeshAgent _agent;
         private UnlistedHorrorDirector _director;
         private Transform _playerTf;
         private Camera _playerCam;
         private readonly List<Transform> _squadTargets = new List<Transform>(6);
+        private readonly List<bool> _squadTorchOn = new List<bool>(6);
+        private readonly List<bool> _squadCrouching = new List<bool>(6);
         private BTNode _tree;
         private NavMeshPath _pathCache;
 
@@ -94,6 +100,7 @@ namespace Backrooms.Runtime.AI
         private bool _mimicAmbushArmed;
         private bool _catchFired;
         private bool _wasVisible;
+        private bool _replicaHasPose;
         private float _stridePhase;
         private float _headBreathPhase;
         private float _activeGraceTimer;
@@ -177,16 +184,30 @@ namespace Backrooms.Runtime.AI
             if (player != null) _squadTargets.Add(player);
         }
 
-        public void SetSquadTargets(IReadOnlyList<Transform> alivePlayers)
+        public void SetSquadTargets(IReadOnlyList<Transform> alivePlayers, IReadOnlyList<bool> torchStates = null, IReadOnlyList<bool> crouchStates = null)
         {
             _squadTargets.Clear();
+            _squadTorchOn.Clear();
+            _squadCrouching.Clear();
             if (alivePlayers == null) return;
             for (int i = 0; i < alivePlayers.Count && i < 6; i++)
             {
-                if (alivePlayers[i] != null) _squadTargets.Add(alivePlayers[i]);
+                if (alivePlayers[i] == null) continue;
+                _squadTargets.Add(alivePlayers[i]);
+                _squadTorchOn.Add(torchStates != null && i < torchStates.Count ? torchStates[i] : true);
+                _squadCrouching.Add(crouchStates != null && i < crouchStates.Count ? crouchStates[i] : false);
             }
-            if (_squadTargets.Count > 0 && (ActiveTarget == null || !_squadTargets.Contains(ActiveTarget)))
+            if (_squadTargets.Count == 0)
+            {
+                ActiveTarget = null;
+                Blackboard.playerVisibleNow = false;
+                Blackboard.hasRecentlySeenPlayer = false;
+            }
+            else if (ActiveTarget == null || !_squadTargets.Contains(ActiveTarget))
+            {
                 ActiveTarget = _squadTargets[0];
+                Blackboard.playerVisibleNow = false;
+            }
         }
 
         public void SetMimicMode(bool enabled)
@@ -310,11 +331,12 @@ namespace Backrooms.Runtime.AI
 
         private void Update()
         {
-            if (_agent == null || _catchFired)
+            if (isNetworkReplica || _agent == null || _catchFired)
                 return;
             if (ActiveTarget == null)
             {
-                if (_playerTf != null) ActiveTarget = _playerTf;
+                if (!isCoopMatch && _playerTf != null) ActiveTarget = _playerTf;
+                else if (_squadTargets.Count > 0) ActiveTarget = _squadTargets[0];
                 else return;
             }
 
@@ -343,7 +365,8 @@ namespace Backrooms.Runtime.AI
             else
                 _chaseElapsed = Mathf.Max(0f, _chaseElapsed - dt * 1.6f);
 
-            Blackboard.distanceToPlayer = Vector3.Distance(transform.position, ActiveTarget.position);
+            Vector3 ad = ActiveTarget.position - transform.position;
+            Blackboard.distanceToPlayer = Mathf.Sqrt(ad.x * ad.x + ad.z * ad.z); // True horizontal XZ distance!
 
             _sightTimer += dt;
             if (_sightTimer >= sightCheckInterval)
@@ -361,36 +384,44 @@ namespace Backrooms.Runtime.AI
         {
             Vector3 eye = transform.position + Vector3.up * 2.1f;
             float detMult = _director != null ? _director.DetectionMultiplier : 1f;
-            float maxRange = (_playerTorchOn ? sightRangeTorchOn : (_playerCrouching ? sightRangeCrouchStealth : sightRangeNormal)) * detMult;
-            if (_roomOutageActive && !_playerTorchOn)
-                maxRange *= 0.65f;
 
             Transform bestVisible = null;
             float bestDist = float.MaxValue;
+            bool bestTorch = _playerTorchOn;
 
-            int count = _squadTargets.Count > 0 ? _squadTargets.Count : 1;
+            int count = isCoopMatch ? _squadTargets.Count : (_squadTargets.Count > 0 ? _squadTargets.Count : 1);
             for (int i = 0; i < count; i++)
             {
                 Transform cand = _squadTargets.Count > 0 ? _squadTargets[i] : _playerTf;
                 if (cand == null) continue;
 
+                // Per-player stealth in co-op (never leak Host's torch/crouch onto teammates!)
+                bool candTorch = (i < _squadTorchOn.Count) ? _squadTorchOn[i] : _playerTorchOn;
+                bool candCrouch = (i < _squadCrouching.Count) ? _squadCrouching[i] : _playerCrouching;
+
+                float maxRange = (candTorch ? sightRangeTorchOn : (candCrouch ? sightRangeCrouchStealth : sightRangeNormal)) * detMult;
+                if (_roomOutageActive && !candTorch)
+                    maxRange *= 0.65f;
+
                 Vector3 target = cand.position + Vector3.up * 0.55f;
                 Vector3 toPlayer = target - eye;
+                float flatDist = Mathf.Sqrt(toPlayer.x * toPlayer.x + toPlayer.z * toPlayer.z);
                 float dist = toPlayer.magnitude;
                 Vector3 dir = dist > 0.001f ? toPlayer / dist : Vector3.forward;
 
-                float effClose = _playerCrouching && !_playerTorchOn ? 2.2f : closeSenseRange;
+                float effClose = candCrouch && !candTorch ? 2.2f : closeSenseRange;
                 bool inAngle = Vector3.Angle(transform.forward, new Vector3(dir.x, 0f, dir.z)) <= fieldOfViewDeg * 0.5f;
 
-                if (dist <= effClose || (dist <= maxRange && inAngle))
+                if (flatDist <= effClose || (flatDist <= maxRange && inAngle))
                 {
                     if (!Physics.Linecast(eye, target, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) ||
                         hit.transform == cand || hit.transform.IsChildOf(cand))
                     {
-                        if (dist < bestDist)
+                        if (flatDist < bestDist)
                         {
-                            bestDist = dist;
+                            bestDist = flatDist;
                             bestVisible = cand;
+                            bestTorch = candTorch;
                         }
                     }
                 }
@@ -424,9 +455,9 @@ namespace Backrooms.Runtime.AI
                 Blackboard.timeSinceLastSeen = 0f;
             }
 
-            // Detect direct flashlight beam hitting the entity
+            // Detect direct flashlight beam hitting the entity (uses local camera when Host is targeted)
             bool beamOnMe = false;
-            if (visible && _playerTorchOn && _playerCam != null && Blackboard.distanceToPlayer <= 14f)
+            if (visible && bestTorch && _playerCam != null && ActiveTarget == _playerTf && Blackboard.distanceToPlayer <= 14f)
             {
                 Vector3 toMe = (eye - _playerCam.transform.position).normalized;
                 if (Vector3.Angle(_playerCam.transform.forward, toMe) <= 22f)
@@ -443,7 +474,14 @@ namespace Backrooms.Runtime.AI
         private BTStatus CheckCanCatchPlayer(AiBlackboard bb, float dt)
         {
             if (_activeGraceTimer > 0f || _giveUpCd > 0f) return BTStatus.Failure;
-            if (bb.distanceToPlayer > catchRange || !bb.playerVisibleNow || ActiveTarget == null)
+            if (!bb.playerVisibleNow || ActiveTarget == null)
+                return BTStatus.Failure;
+
+            // Strict horizontal XZ catch check (monster y=0 vs player y=1 no longer inflates distance!)
+            float dx = ActiveTarget.position.x - transform.position.x;
+            float dz = ActiveTarget.position.z - transform.position.z;
+            float effCatch = Mathf.Max(catchRange, 1.45f);
+            if ((dx * dx + dz * dz) > effCatch * effCatch)
                 return BTStatus.Failure;
 
             Vector3 myChest = transform.position + Vector3.up * 1.45f;
@@ -457,16 +495,25 @@ namespace Backrooms.Runtime.AI
 
         private BTStatus DoCatchPlayer(AiBlackboard bb, float dt)
         {
-            // In single-player end run; in multiplayer notify host so squad keeps playing!
-            if (_squadTargets.Count <= 1)
-                _catchFired = true;
-
             if (_agent.isOnNavMesh) _agent.isStopped = true;
+
+            if (isCoopMatch)
+            {
+                // CRITICAL CO-OP FIX: NEVER invoke local OnPlayerCaught on Host when a remote Client is caught!
+                Transform caughtTarget = ActiveTarget;
+                Blackboard.playerVisibleNow = false;
+                Blackboard.hasRecentlySeenPlayer = false;
+                ActiveTarget = null;
+                _activeGraceTimer = 2.6f;
+                _giveUpCd = 3.5f;
+                OnSquadPlayerCaught?.Invoke(caughtTarget);
+                return BTStatus.Success;
+            }
+
+            // Single-player: end run immediately
+            _catchFired = true;
             OnSquadPlayerCaught?.Invoke(ActiveTarget);
             OnPlayerCaught?.Invoke();
-            // Brief post-catch pause in co-op so monster doesn't instant double-kill overlapping players
-            _activeGraceTimer = 2.6f;
-            _giveUpCd = 3.5f;
             return BTStatus.Success;
         }
 
@@ -488,6 +535,7 @@ namespace Backrooms.Runtime.AI
 
         private BTStatus DoDynamicChasePlayer(AiBlackboard bb, float dt)
         {
+            if (ActiveTarget == null) return BTStatus.Failure;
             // Human-like variable speed: brief burst lunge -> steady run -> tired drop!
             float baseSpeed;
             if (_chaseElapsed < 3.4f)
@@ -732,13 +780,65 @@ namespace Backrooms.Runtime.AI
             }
 
             float speedRatio = (_agent != null && _agent.isOnNavMesh) ? Mathf.Clamp01(_agent.velocity.magnitude / Mathf.Max(0.5f, patrolSpeed)) : 0f;
+            UpdateOminousBoneMotion(speedRatio, Blackboard.playerVisibleNow, Blackboard.playerShiningTorchOnMe, dt);
+        }
+
+        public void ApplyNetworkReplicaPose(bool active, Vector3 worldPos, float yawDeg, float speed, bool chasing, float dt)
+        {
+            isNetworkReplica = true;
+            if (_agent == null) _agent = GetComponent<NavMeshAgent>();
+            if (_agent != null && _agent.enabled) _agent.enabled = false;
+
+            if (!active)
+            {
+                _replicaHasPose = false;
+                if (gameObject.activeSelf) gameObject.SetActive(false);
+                return;
+            }
+
+            if (!gameObject.activeSelf)
+            {
+                gameObject.SetActive(true);
+                _replicaHasPose = false;
+            }
+
+            Quaternion targetRot = Quaternion.Euler(0f, yawDeg, 0f);
+            // Snap cleanly on first frame or director relocate (>8m jump) instead of sliding across walls!
+            if (!_replicaHasPose || (transform.position - worldPos).sqrMagnitude > 64f)
+            {
+                transform.position = worldPos;
+                transform.rotation = targetRot;
+                _replicaHasPose = true;
+            }
+            else
+            {
+                float t = 1f - Mathf.Exp(-14f * Mathf.Max(0.001f, dt));
+                transform.position = Vector3.Lerp(transform.position, worldPos, t);
+                transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, t);
+            }
+
+            float speedRatio = Mathf.Clamp01(speed / Mathf.Max(0.5f, patrolSpeed));
+            UpdateOminousBoneMotion(speedRatio, chasing, false, Mathf.Min(dt, 0.05f));
+        }
+
+        public void ClearNetworkReplicaMode()
+        {
+            isNetworkReplica = false;
+            _replicaHasPose = false;
+            if (_agent == null) _agent = GetComponent<NavMeshAgent>();
+            if (_agent != null) _agent.enabled = true;
+            if (gameObject.activeSelf) gameObject.SetActive(false);
+        }
+
+        private void UpdateOminousBoneMotion(float speedRatio, bool visibleNow, bool torchOnMe, float dt)
+        {
             _stridePhase += dt * (speedRatio > 0.1f ? (1.8f + speedRatio * 1.9f) : 0.7f);
             // Decoupled slow eerie head rhythm (zero frantic up/down vibration!)
-            _headBreathPhase += dt * (Blackboard.playerVisibleNow ? 1.45f : 0.82f);
+            _headBreathPhase += dt * (visibleNow ? 1.45f : 0.82f);
 
             if (torsoPivot != null)
             {
-                float leanFwd = isFullModelGlb ? (Blackboard.playerVisibleNow ? 4.5f : 2.0f) : (Blackboard.playerVisibleNow ? 14f : 8f);
+                float leanFwd = isFullModelGlb ? (visibleNow ? 4.5f : 2.0f) : (visibleNow ? 14f : 8f);
                 float breathe = Mathf.Sin(_headBreathPhase) * (isFullModelGlb ? 1.6f : 2.5f);
                 float tilt = Mathf.Sin(_headBreathPhase * 0.65f) * (isFullModelGlb ? 2.2f : 3.5f);
                 torsoPivot.localRotation = _torsoRestRot * Quaternion.Euler(leanFwd + breathe, 0f, tilt);
@@ -762,8 +862,8 @@ namespace Backrooms.Runtime.AI
             {
                 // Slow heavy creepy tilt instead of fast bobbing!
                 float slowPitch = Mathf.Sin(_headBreathPhase * 0.6f) * 2.0f;
-                float slowYaw = Mathf.Sin(_headBreathPhase * 0.45f) * (Blackboard.playerVisibleNow ? 4.0f : 2.5f);
-                float eerieTilt = Mathf.Cos(_headBreathPhase * 0.55f) * (Blackboard.playerShiningTorchOnMe ? 7.5f : 3.8f);
+                float slowYaw = Mathf.Sin(_headBreathPhase * 0.45f) * (visibleNow ? 4.0f : 2.5f);
+                float eerieTilt = Mathf.Cos(_headBreathPhase * 0.55f) * (torchOnMe ? 7.5f : 3.8f);
                 headPivot.localRotation = _headRestRot * Quaternion.Euler(slowPitch, slowYaw, eerieTilt);
             }
         }

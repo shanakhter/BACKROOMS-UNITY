@@ -196,6 +196,11 @@ namespace Backrooms.Runtime.Level0
             _lastRecSec = -1;
             _cachedModeStamp = playMode == GamePlayMode.Endless ? "ENDLESS" :
                                playMode == GamePlayMode.Blackout ? "BLACKOUT" : "EXPLORE";
+            _moveFingerId = -1;
+            _lookFingerId = -1;
+            _crouchActive = false;
+            _sprintActive = false;
+            _pendingTorch = false;
             Mode = UiMode.Playing;
             _lastTouchTime = Time.unscaledTime;
             OnPauseChanged?.Invoke(false);
@@ -249,6 +254,9 @@ namespace Backrooms.Runtime.Level0
 
             _moveFingerId = -1;
             _lookFingerId = -1;
+            _crouchActive = false;
+            _sprintActive = false;
+            _pendingTorch = false;
             Mode = UiMode.StopScreen;
             OnPauseChanged?.Invoke(false);
         }
@@ -258,6 +266,9 @@ namespace Backrooms.Runtime.Level0
             Mode = UiMode.MainMenu;
             _moveFingerId = -1;
             _lookFingerId = -1;
+            _crouchActive = false;
+            _sprintActive = false;
+            _pendingTorch = false;
             OnPauseChanged?.Invoke(false);
             OnReturnToMainMenu?.Invoke();
         }

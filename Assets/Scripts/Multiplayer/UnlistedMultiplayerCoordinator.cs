@@ -22,6 +22,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public UnlistedMultiplayerUI Ui { get; private set; }
         public bool IsCoopMatchActive { get; private set; }
+        public bool IsLocalPlayerDown { get; private set; }
 
         private BackroomsLevel0Controller _ctrl;
         private A24WorldGenerator _worldGen;
@@ -39,7 +40,18 @@ namespace Backrooms.Unlisted.Multiplayer
         private MatchPhase _lastObservedPhase = MatchPhase.Lobby;
         private int _lastLoadedSeed;
         private readonly List<Transform> _aliveSquadScratch = new List<Transform>(6);
+        private readonly List<bool> _aliveTorchScratch = new List<bool>(6);
+        private readonly List<bool> _aliveCrouchScratch = new List<bool>(6);
         private float _aiTargetSyncTimer;
+        private float _entitySyncTimer;
+        private float _entityHeartbeatTimer;
+        private bool _lastSentEntityActive;
+        private Vector3 _lastSentEntityPos;
+        private float _lastSentEntityYaw;
+        private float _lastSentEntitySpeed;
+        private bool _lastSentEntityChasing;
+        private float _clientThreatSmoothed;
+        private float _clientStingerCooldown;
 
         private bool MatchStateReady => _activeMatchState != null && _activeMatchState.IsSpawned;
 
@@ -80,10 +92,12 @@ namespace Backrooms.Unlisted.Multiplayer
             Ui.OnPlayAgainRequested += HandlePlayAgain;
 
             _ctrl.OnOpenMultiplayerRequested += OpenMultiplayerHub;
+            _ctrl.OnLeaveCoopRequested += HandleLeaveLobby;
             _ctrl.IsExternalOverlayActive = () => Ui != null && Ui.CurrentScreen != UnlistedMultiplayerUI.MpScreen.Closed;
+            _ctrl.IsExternalInputBlocked = () => IsCoopMatchActive && IsLocalPlayerDown;
             _ctrl.OnDrawExternalOverlay = () => Ui?.RenderOverlay(sessionManager, UnlistedMatchNetworkState.Instance, vivox);
             _ctrl.IsExternalCoopActive = () => IsCoopMatchActive;
-            _ctrl.OnDrawExternalInMatchHud = (sc, safeL, safeT) => Ui?.RenderInMatchHudExtras(UnlistedMatchNetworkState.Instance, vivox, sc, safeL, safeT);
+            _ctrl.OnDrawExternalInMatchHud = (sc, safeL, safeT) => Ui?.RenderInMatchHudExtras(UnlistedMatchNetworkState.Instance, vivox, IsLocalPlayerDown, sc, safeL, safeT);
 
             if (_director != null && _director.primaryEntity != null)
             {
@@ -94,7 +108,11 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void OnDestroy()
         {
-            if (_ctrl != null) _ctrl.OnOpenMultiplayerRequested -= OpenMultiplayerHub;
+            if (_ctrl != null)
+            {
+                _ctrl.OnOpenMultiplayerRequested -= OpenMultiplayerHub;
+                _ctrl.OnLeaveCoopRequested -= HandleLeaveLobby;
+            }
             if (sessionManager != null) sessionManager.OnDisconnectedNotice -= HandleDisconnectAbort;
             if (_director != null && _director.primaryEntity != null)
             {
@@ -271,18 +289,28 @@ namespace Backrooms.Unlisted.Multiplayer
         private async void HandleLeaveLobby()
         {
             IsCoopMatchActive = false;
+            IsLocalPlayerDown = false;
             _lastObservedPhase = MatchPhase.Lobby;
             _lastLoadedSeed = 0;
             _worldReadySent = false;
             _localReady = false;
             _syncedReadyState = false;
             _hasSyncedMic = false;
+            if (_director != null)
+            {
+                if (sessionManager != null && sessionManager.IsHost && MatchStateReady)
+                    _activeMatchState.EntityActive.Value = false;
+                _director.IsCoopMatch = false;
+                if (_director.primaryEntity != null) _director.primaryEntity.ClearNetworkReplicaMode();
+                if (_ctrl != null) _director.ConfigureForMode(false, false, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
+            }
             if (Ui != null)
             {
                 Ui.LocalReady = false;
                 Ui.DisconnectNotice = string.Empty;
                 Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed; // Instant 0ms leave!
             }
+            _ctrl?.ReturnToMenuForMp();
             UnregisterCtrlMessaging();
             mimicBuffer?.WipeAllBuffers();
             UnbindMatchStateEvents();
@@ -293,18 +321,28 @@ namespace Backrooms.Unlisted.Multiplayer
         private async void HandleDisconnectAbort(string notice)
         {
             IsCoopMatchActive = false;
+            IsLocalPlayerDown = false;
             _lastObservedPhase = MatchPhase.Lobby;
             _lastLoadedSeed = 0;
             _worldReadySent = false;
             _localReady = false;
             _syncedReadyState = false;
             _hasSyncedMic = false;
+            if (_director != null)
+            {
+                if (sessionManager != null && sessionManager.IsHost && MatchStateReady)
+                    _activeMatchState.EntityActive.Value = false;
+                _director.IsCoopMatch = false;
+                if (_director.primaryEntity != null) _director.primaryEntity.ClearNetworkReplicaMode();
+                if (_ctrl != null) _director.ConfigureForMode(false, false, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
+            }
             if (Ui != null)
             {
                 Ui.LocalReady = false;
                 Ui.DisconnectNotice = notice;
                 Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Hub; // Instant UI recovery!
             }
+            _ctrl?.ReturnToMenuForMp();
             UnregisterCtrlMessaging();
             mimicBuffer?.WipeAllBuffers();
             UnbindMatchStateEvents();
@@ -464,16 +502,31 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             _lastObservedPhase = MatchPhase.InMatch;
             IsCoopMatchActive = true;
+            IsLocalPlayerDown = false;
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed;
             _exitEvaluateArmed = 0f;
+            _exitRpcCooldown = 0f;
 
             if (sessionManager != null && sessionManager.IsHost && _director != null && _ctrl != null)
             {
                 UnlistedMultiplayerMode mode = _activeMatchState != null
                     ? (UnlistedMultiplayerMode)_activeMatchState.ActiveMode.Value
                     : sessionManager.PendingMode;
+                _director.IsCoopMatch = true;
+                if (_director.primaryEntity != null)
+                {
+                    _director.primaryEntity.isNetworkReplica = false;
+                    _director.primaryEntity.isCoopMatch = true;
+                }
                 _director.ConfigureForMode(true, mode == UnlistedMultiplayerMode.Blackout, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
                 _director.primaryEntity?.SetMimicMode(mode == UnlistedMultiplayerMode.Mimic);
+                PushAliveSquadTargetsToAi();
+                PushEntitySnapshotToNetwork(true);
+            }
+            else if (_director != null && _director.primaryEntity != null)
+            {
+                _clientThreatSmoothed = 0f;
+                _clientStingerCooldown = 0f;
             }
         }
 
@@ -500,9 +553,17 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             _lastObservedPhase = MatchPhase.VcrStopSummary;
             IsCoopMatchActive = false;
+            IsLocalPlayerDown = false;
             mimicBuffer?.WipeAllBuffers();
-            if (_ctrl != null)
-                _director?.ConfigureForMode(false, false, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
+            if (_ctrl != null && _director != null)
+            {
+                if (sessionManager != null && sessionManager.IsHost && MatchStateReady)
+                    _activeMatchState.EntityActive.Value = false;
+                _director.IsCoopMatch = false;
+                if (_director.primaryEntity != null) _director.primaryEntity.ClearNetworkReplicaMode();
+                _director.ConfigureForMode(false, false, _ctrl.LocalPlayerTransform, _ctrl.LocalCamera);
+            }
+            _ctrl?.ReturnToMenuForMp();
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.VcrStopSummary;
         }
 
@@ -528,17 +589,40 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleHostSquadPlayerCaught(Transform targetTf)
         {
-            if (!sessionManager.IsHost || _activeMatchState == null) return;
+            if (sessionManager == null || !sessionManager.IsHost || !MatchStateReady || targetTf == null) return;
             for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
             {
                 NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
                 if (rig != null && rig.transform == targetTf)
                 {
                     _activeMatchState.ServerMarkPlayerDown(rig.OwnerClientId);
+                    PushAliveSquadTargetsToAi();
                     return;
                 }
             }
-            _activeMatchState.ServerMarkPlayerDown(NetworkManager.ServerClientId);
+            // NEVER fall back to killing the Host if target didn't match a real rig!
+            Debug.LogWarning($"[T-109][Coop] Caught target '{targetTf.name}' did not match any NetworkedHazmatRig; ignoring safely.");
+        }
+
+        private void PushAliveSquadTargetsToAi()
+        {
+            if (_director == null || _director.primaryEntity == null) return;
+            _aliveSquadScratch.Clear();
+            _aliveTorchScratch.Clear();
+            _aliveCrouchScratch.Clear();
+            for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
+            {
+                NetworkedHazmatRig r = NetworkedHazmatRig.ActivePlayers[i];
+                if (r == null) continue;
+                if (MatchStateReady && !_activeMatchState.IsClientAlive(r.OwnerClientId)) continue;
+                // Ignore un-synced remote rigs still sitting at world origin (0,0,0)!
+                if (!r.IsOwner && r.NetPosition.Value.sqrMagnitude < 0.01f) continue;
+
+                _aliveSquadScratch.Add(r.transform);
+                _aliveTorchScratch.Add(r.IsOwner && _ctrl != null ? _ctrl.LocalTorchIsOn : r.NetFlashlightOn.Value);
+                _aliveCrouchScratch.Add(r.IsOwner && _ctrl != null ? _ctrl.LocalIsCrouching : r.NetCrouching.Value);
+            }
+            _director.primaryEntity.SetSquadTargets(_aliveSquadScratch, _aliveTorchScratch, _aliveCrouchScratch);
         }
 
         private void Update()
@@ -584,6 +668,8 @@ namespace Backrooms.Unlisted.Multiplayer
                         }
                         else if (cur == MatchPhase.VcrStopSummary && IsCoopMatchActive)
                             HandleSummaryReady();
+                        else if (cur == MatchPhase.ExitCountdown)
+                            _worldGen?.OpenExitDoorWithScreech();
                         else if (cur == MatchPhase.Lobby && Ui != null && Ui.CurrentScreen == UnlistedMultiplayerUI.MpScreen.VcrStopSummary)
                         {
                             _worldReadySent = false;
@@ -607,21 +693,33 @@ namespace Backrooms.Unlisted.Multiplayer
             Transform camTf = _ctrl != null ? _ctrl.LocalCameraTransform : null;
             if (!IsCoopMatchActive || !MatchStateReady || localTf == null || camTf == null) return;
 
-            // Push local player state to own NetworkedHazmatRig (~18 Hz, delta-compressed!)
-            for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
+            // Mirror authoritative Roster life state locally so ONLY the caught player goes down!
+            bool foundLocal;
+            bool localAlive = _activeMatchState.IsLocalPlayerAlive(out foundLocal);
+            if (foundLocal && !localAlive && !IsLocalPlayerDown)
             {
-                NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
-                if (rig != null && rig.IsOwner)
+                IsLocalPlayerDown = true;
+                _ctrl?.TriggerLocalMpDownFeedback();
+            }
+
+            // Push local player state to own NetworkedHazmatRig (~18 Hz, delta-compressed!)
+            if (!IsLocalPlayerDown)
+            {
+                for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
                 {
-                    rig.BindLocalSources(localTf, camTf);
-                    rig.PushLocalState(localTf.position, localTf.eulerAngles.y, camTf.localEulerAngles.x, _ctrl.LocalTorchIsOn, _ctrl.LocalMoveSpeed, _ctrl.LocalIsCrouching);
-                    break;
+                    NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
+                    if (rig != null && rig.IsOwner)
+                    {
+                        rig.BindLocalSources(localTf, camTf);
+                        rig.PushLocalState(localTf.position, localTf.eulerAngles.y, camTf.localEulerAngles.x, _ctrl.LocalTorchIsOn, _ctrl.LocalMoveSpeed, _ctrl.LocalIsCrouching);
+                        break;
+                    }
                 }
             }
 
-            // Detect player stepping into Exit doorway zone -> fire ONCE (1.0s cooldown, zero 60 Hz spam!)
+            // Detect alive player stepping into Exit doorway zone -> fire ONCE (1.0s cooldown, zero 60 Hz spam!)
             if (_exitRpcCooldown > 0f) _exitRpcCooldown -= Time.deltaTime;
-            if (_worldGen != null &&
+            if (!IsLocalPlayerDown && _worldGen != null &&
                 (MatchPhase)_activeMatchState.CurrentPhase.Value == MatchPhase.InMatch &&
                 _exitRpcCooldown <= 0f &&
                 (localTf.position - _worldGen.ExitDoorWorldPosition).sqrMagnitude <= 10.24f)
@@ -640,22 +738,88 @@ namespace Backrooms.Unlisted.Multiplayer
                 }
             }
 
-            // Host periodically updates Entity AI's alive squad target list (zero GC!)
+            // Host periodically updates Entity AI's alive squad target list & replicates monster pose to Clients!
             if (sessionManager.IsHost && _director != null && _director.primaryEntity != null)
             {
                 _aiTargetSyncTimer += Time.deltaTime;
-                if (_aiTargetSyncTimer >= 0.5f)
+                if (_aiTargetSyncTimer >= 0.4f)
                 {
                     _aiTargetSyncTimer = 0f;
-                    _aliveSquadScratch.Clear();
-                    for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
-                    {
-                        NetworkedHazmatRig r = NetworkedHazmatRig.ActivePlayers[i];
-                        if (r != null) _aliveSquadScratch.Add(r.transform);
-                    }
-                    _director.primaryEntity.SetSquadTargets(_aliveSquadScratch);
+                    PushAliveSquadTargetsToAi();
+                }
+
+                float dtHost = Time.deltaTime;
+                _entitySyncTimer += dtHost;
+                _entityHeartbeatTimer += dtHost;
+                if (_entitySyncTimer >= 0.055f)
+                {
+                    _entitySyncTimer = 0f;
+                    PushEntitySnapshotToNetwork(false);
                 }
             }
+            else if (!sessionManager.IsHost && _director != null && _director.primaryEntity != null)
+            {
+                // Clients render & animate the exact real Bacteria.glb monster at Host's live position!
+                float dtCli = Time.deltaTime;
+                bool entActive = _activeMatchState.EntityActive.Value;
+                Vector3 entPos = _activeMatchState.EntityPosition.Value;
+                float entYaw = _activeMatchState.EntityYaw.Value;
+                float entSpd = _activeMatchState.EntitySpeed.Value;
+                bool entChasing = _activeMatchState.EntityChasing.Value;
+                _director.primaryEntity.ApplyNetworkReplicaPose(entActive, entPos, entYaw, entSpd, entChasing, dtCli);
+
+                if (_clientStingerCooldown > 0f) _clientStingerCooldown -= dtCli;
+                if (entActive && !IsLocalPlayerDown && _ctrl != null)
+                {
+                    float d = Vector3.Distance(localTf.position, _director.primaryEntity.transform.position);
+                    float distThreat = Mathf.Clamp01(1f - Mathf.InverseLerp(3.0f, 22.0f, d));
+                    float chaseBonus = (entChasing && d < 20f) ? 0.35f : 0f;
+                    float targetThreat = Mathf.Clamp01(distThreat * 0.78f + chaseBonus);
+                    _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, targetThreat, 1f - Mathf.Exp(-3.5f * dtCli));
+                    bool playStinger = entChasing && d <= 16f && _clientStingerCooldown <= 0f;
+                    if (playStinger) _clientStingerCooldown = 10f;
+                    _ctrl.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, playStinger);
+                }
+                else
+                {
+                    _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, 0f, 1f - Mathf.Exp(-4f * dtCli));
+                    _ctrl?.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, false);
+                }
+            }
+        }
+
+        private void PushEntitySnapshotToNetwork(bool force)
+        {
+            if (sessionManager == null || !sessionManager.IsHost || !MatchStateReady || _director == null || _director.primaryEntity == null)
+                return;
+            UnlistedEntityAI ent = _director.primaryEntity;
+            bool active = ent.gameObject.activeInHierarchy;
+            Vector3 pos = ent.transform.position;
+            float yaw = ent.transform.eulerAngles.y;
+            float spd = ent.CurrentHorizontalSpeed;
+            bool chasing = ent.IsChasingVisible;
+
+            bool dirty = force ||
+                         _entityHeartbeatTimer >= 0.5f ||
+                         _lastSentEntityActive != active ||
+                         (pos - _lastSentEntityPos).sqrMagnitude > 0.0025f ||
+                         Mathf.Abs(Mathf.DeltaAngle(_lastSentEntityYaw, yaw)) > 1.0f ||
+                         Mathf.Abs(_lastSentEntitySpeed - spd) > 0.12f ||
+                         _lastSentEntityChasing != chasing;
+            if (!dirty) return;
+
+            _entityHeartbeatTimer = 0f;
+            _lastSentEntityActive = active;
+            _lastSentEntityPos = pos;
+            _lastSentEntityYaw = yaw;
+            _lastSentEntitySpeed = spd;
+            _lastSentEntityChasing = chasing;
+
+            _activeMatchState.EntityActive.Value = active;
+            _activeMatchState.EntityPosition.Value = pos;
+            _activeMatchState.EntityYaw.Value = yaw;
+            _activeMatchState.EntitySpeed.Value = spd;
+            _activeMatchState.EntityChasing.Value = chasing;
         }
     }
 }

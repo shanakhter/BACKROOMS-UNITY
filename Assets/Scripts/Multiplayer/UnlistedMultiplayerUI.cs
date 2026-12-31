@@ -83,10 +83,20 @@ namespace Backrooms.Unlisted.Multiplayer
                 DrawStopSummary(safeL, safeT, w, h, sc, bh, gap, session, netState);
         }
 
-        public void RenderInMatchHudExtras(UnlistedMatchNetworkState netState, UnlistedVivoxProximity vivox, float sc, float safeL, float safeT)
+        public void RenderInMatchHudExtras(UnlistedMatchNetworkState netState, UnlistedVivoxProximity vivox, bool localPlayerDown, float sc, float safeL, float safeT)
         {
             EnsureStyles();
             ScaleFonts(sc);
+
+            if (localPlayerDown)
+            {
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texStopBlue);
+                DrawShadowed(new Rect(safeL, safeT + 60f * sc, 720f * sc, 50f * sc), "SIGNAL LOST — MISSING", _titleStyle, ColRecRed);
+                DrawShadowed(new Rect(safeL, safeT + 116f * sc, 720f * sc, 34f * sc), "WAITING FOR SQUAD TO ESCAPE OR FALL...", _labelStyle, ColPhosphor);
+                if (GUI.Button(new Rect(safeL, safeT + 172f * sc, 220f * sc, 56f * sc), "LEAVE TAPE", _btnStyle))
+                    OnLeaveLobbyRequested?.Invoke();
+                return;
+            }
 
             // Subtle corner Hi8 mic indicator
             bool micLive = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted && vivox.IsConnected;

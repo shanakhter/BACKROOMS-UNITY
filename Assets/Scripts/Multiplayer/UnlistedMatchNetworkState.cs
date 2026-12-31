@@ -22,6 +22,13 @@ namespace Backrooms.Unlisted.Multiplayer
         public NetworkVariable<int> BlackoutWave = new NetworkVariable<int>(1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public NetworkVariable<float> ExitCountdownRemaining = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        // Live Host -> Client monster replication (zero extra prefab / zero spawn race!)
+        public NetworkVariable<bool> EntityActive = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public NetworkVariable<Vector3> EntityPosition = new NetworkVariable<Vector3>(Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public NetworkVariable<float> EntityYaw = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public NetworkVariable<float> EntitySpeed = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public NetworkVariable<bool> EntityChasing = new NetworkVariable<bool>(false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
         public NetworkList<PlayerRosterEntry> Roster;
 
         public event Action<int, UnlistedMultiplayerMode> OnLoadWorldRequested;
@@ -125,6 +132,15 @@ namespace Backrooms.Unlisted.Multiplayer
                 if (Roster[i].ClientId == clientId)
                     Roster.RemoveAt(i);
             }
+            MatchPhase p = (MatchPhase)CurrentPhase.Value;
+            if (p == MatchPhase.InMatch || p == MatchPhase.ExitCountdown)
+            {
+                int aliveCount = 0;
+                for (int i = 0; i < Roster.Count; i++)
+                    if (Roster[i].IsAlive && !Roster[i].IsEscaped) aliveCount++;
+                if (aliveCount == 0 && Roster.Count > 0)
+                    CurrentPhase.Value = (byte)MatchPhase.VcrStopSummary;
+            }
         }
 
         private byte FindNextFreeSlot()
@@ -180,6 +196,7 @@ namespace Backrooms.Unlisted.Multiplayer
             if (!IsServer) return;
             _exitActive = false;
             ExitCountdownRemaining.Value = 0f;
+            EntityActive.Value = false;
             CurrentPhase.Value = (byte)MatchPhase.Lobby;
         }
 
@@ -297,6 +314,7 @@ namespace Backrooms.Unlisted.Multiplayer
             _exitActive = false;
             ExitCountdownRemaining.Value = 0f;
             CurrentPhase.Value = (byte)MatchPhase.VcrStopSummary;
+            EntityActive.Value = false;
         }
 
         [Rpc(SendTo.ClientsAndHost)]
@@ -368,6 +386,31 @@ namespace Backrooms.Unlisted.Multiplayer
                 }
             }
             return false;
+        }
+
+        public bool IsLocalPlayerAlive(out bool found)
+        {
+            found = false;
+            if (NetworkManager.Singleton == null || Roster == null) return true;
+            ulong myId = NetworkManager.Singleton.LocalClientId;
+            for (int i = 0; i < Roster.Count; i++)
+            {
+                if (Roster[i].ClientId == myId)
+                {
+                    found = true;
+                    return Roster[i].IsAlive;
+                }
+            }
+            return true;
+        }
+
+        public bool IsClientAlive(ulong clientId)
+        {
+            if (Roster == null) return true;
+            for (int i = 0; i < Roster.Count; i++)
+                if (Roster[i].ClientId == clientId)
+                    return Roster[i].IsAlive && !Roster[i].IsEscaped;
+            return true;
         }
 
         public void GetSummaryCounts(out int escaped, out int missing, out int total)

@@ -37,7 +37,9 @@ namespace Backrooms.Runtime.Level0
 
         // Clean decoupled hooks bound by Backrooms.Unlisted.Multiplayer (zero circular asmdef dep!)
         public event Action OnOpenMultiplayerRequested;
+        public event Action OnLeaveCoopRequested;
         public Func<bool> IsExternalOverlayActive;
+        public Func<bool> IsExternalInputBlocked;
         public Action OnDrawExternalOverlay;
         public Func<bool> IsExternalCoopActive;
         public Action<float, float, float> OnDrawExternalInMatchHud;
@@ -192,18 +194,82 @@ namespace Backrooms.Runtime.Level0
 
         public void TeleportLocalPlayerForMp(Vector3 pos, float yawDeg, bool enterPlaying, bool isBlackout)
         {
+            Time.timeScale = 1f;
             _controller.enabled = false;
             _playerTf.position = pos;
             _playerTf.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            _controller.height = StandingHeight;
             _controller.enabled = true;
             _cameraPitch = 0f;
             _verticalVel = 0f;
+            _isCrouching = false;
+            _currentEyeOffset = standingEyeOffset;
+            _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
+            _headMountTf.localRotation = Quaternion.identity;
+            _bodyCamPivotTf.localPosition = Vector3.zero;
+            _bodyCamPivotTf.localRotation = Quaternion.identity;
             if (enterPlaying)
             {
+                _battery01 = 1f;
+                _blackoutWave = 1;
+                _blackoutWaveTimer = 0f;
+                _blackoutWave5Active = false;
+                _pendingExitAdvance = false;
+                _exitTransitionTimer = 0f;
+                _exposureOffsetTarget = 0f;
+                _exposureOffsetCurrent = 0f;
+                if (_torch != null && !_torch.IsOn) _torch.Toggle();
+                _ui.TorchIsOn = _torch == null || _torch.IsOn;
+                _ui.Battery01 = _battery01;
+                _ui.ShowExitPrompt = false;
+                _torchFlicker?.SetFlickerActive(isBlackout);
+                _vhs?.SetPauseMode(false);
+                _vhs?.SetPanicLevel(0f);
+                _bodyCam?.ClearPanicOverride(0.15f);
+                _panicActive = false;
                 _ui.EnterPlaying(isBlackout ? GamePlayMode.Blackout : GamePlayMode.Endless);
                 _ui.SetModeBanner(isBlackout ? GamePlayMode.Blackout : GamePlayMode.Endless, 1, isBlackout ? 1 : 0);
             }
             Physics.SyncTransforms();
+        }
+
+        public void ReturnToMenuForMp()
+        {
+            Time.timeScale = 1f;
+            _pendingExitAdvance = false;
+            _isCrouching = false;
+            _torchFlicker?.SetFlickerActive(false);
+            _vhs?.SetPauseMode(false);
+            _vhs?.SetPanicLevel(0f);
+            _bodyCam?.ClearPanicOverride(0.2f);
+            _panicActive = false;
+            if (_ui != null && _ui.Mode != UnlistedCamcorderUI.UiMode.MainMenu)
+                _ui.ReturnToMainMenu();
+        }
+
+        public void TriggerLocalMpDownFeedback()
+        {
+            if (_stingerSource != null && entityCatchScream != null)
+                _stingerSource.PlayOneShot(entityCatchScream, 0.80f);
+            _vhs?.TriggerGlitchBurst(0.95f, 0.85f);
+            _bodyCam?.SetPanicOverride(0.06f, 0.14f, 2.5f, 8.0f, 0.15f);
+        }
+
+        public void ApplyLocalMpThreatFeedback(float threat01, bool playStinger)
+        {
+            if (playStinger) PlayEntityStinger();
+            float vhsPanic = Mathf.InverseLerp(0.45f, 1.0f, threat01) * 0.55f;
+            _vhs?.SetPanicLevel(vhsPanic);
+            if (threat01 > 0.25f && !_panicActive)
+            {
+                _panicActive = true;
+                _bodyCam?.SetPanicOverride(0.042f, 0.088f, 1.85f, 6.8f, 0.6f);
+            }
+            else if (threat01 <= 0.15f && _panicActive)
+            {
+                _panicActive = false;
+                _bodyCam?.ClearPanicOverride(1.0f);
+            }
         }
 
         private void OnDestroy()
@@ -251,12 +317,18 @@ namespace Backrooms.Runtime.Level0
         {
             _ui.OnStartModeRequested += mode => StartPlayMode(mode, true);
             _ui.OnOpenMultiplayerRequested += () => OnOpenMultiplayerRequested?.Invoke();
-            _ui.OnRestartRequested += () => StartPlayMode(_ui.ActivePlayMode, true);
+            _ui.OnRestartRequested += () =>
+            {
+                if (IsExternalCoopActive != null && IsExternalCoopActive()) return;
+                StartPlayMode(_ui.ActivePlayMode, true);
+            };
             _ui.OnReturnToMainMenu += HandleReturnToMainMenu;
             _ui.OnExitDoorPressed += HandleExitDoorInteract;
             _ui.OnPauseChanged += paused =>
             {
-                Time.timeScale = paused ? 0f : 1f;
+                bool coop = IsExternalCoopActive != null && IsExternalCoopActive();
+                // NEVER freeze Time.timeScale during live co-op matches!
+                Time.timeScale = (!coop && paused) ? 0f : 1f;
                 _vhs?.SetPauseMode(paused);
             };
             _ui.OnQualityChanged += ApplyQualityPreset;
@@ -327,6 +399,7 @@ namespace Backrooms.Runtime.Level0
             _blackoutWaveTimer = 0f;
             _blackoutWave5Active = false;
             _battery01 = 1f;
+            _isCrouching = false;
             _exposureOffsetTarget = 0f;
             _exposureOffsetCurrent = 0f;
 
@@ -341,6 +414,7 @@ namespace Backrooms.Runtime.Level0
             _controller.enabled = false;
             _playerTf.position = spawn;
             _playerTf.rotation = Quaternion.Euler(0f, 0f, 0f);
+            _controller.height = StandingHeight;
             _controller.enabled = true;
 
             _cameraPitch = 0f;
@@ -380,8 +454,13 @@ namespace Backrooms.Runtime.Level0
 
         private void HandleReturnToMainMenu()
         {
+            if (IsExternalCoopActive != null && IsExternalCoopActive())
+            {
+                OnLeaveCoopRequested?.Invoke();
+            }
             Time.timeScale = 1f;
             _pendingExitAdvance = false;
+            _isCrouching = false;
             _torchFlicker?.SetFlickerActive(false);
             _vhs?.SetPauseMode(false);
             _vhs?.SetPanicLevel(0f);
@@ -650,13 +729,21 @@ namespace Backrooms.Runtime.Level0
             // Update 2-hop chunk culling & lone exit flicker
             worldGenerator?.Tick(dt, _playerTf.position);
 
-            // BLACKOUT 5 escalating waves -> Wave 5 "The Last Lit Square"
-            if (_ui.ActivePlayMode == GamePlayMode.Blackout)
+            bool coopActive = IsExternalCoopActive != null && IsExternalCoopActive();
+            if (IsExternalInputBlocked != null && IsExternalInputBlocked())
+            {
+                _ui.ShowExitPrompt = false;
+                worldGenerator?.Tick(dt, _playerTf.position);
+                return;
+            }
+
+            // BLACKOUT 5 escalating waves (in Co-op, UnlistedMatchNetworkState is authoritative!)
+            if (_ui.ActivePlayMode == GamePlayMode.Blackout && !coopActive)
                 UpdateBlackout5Waves(dt);
 
-            // Exit door proximity check (zero HUD arrows — prompt shows strictly within 2.4m!)
+            // Exit door proximity check (single-player only; Co-op uses automatic 5.0s Leave-Behind zone!)
             bool showExit = false;
-            if (worldGenerator != null && !worldGenerator.ExitDoorOpened && worldGenerator.ExitDoorInteractTarget != null)
+            if (!coopActive && worldGenerator != null && !worldGenerator.ExitDoorOpened && worldGenerator.ExitDoorInteractTarget != null)
             {
                 float dist = Vector3.Distance(_cameraTf.position, worldGenerator.ExitDoorWorldPosition);
                 if (dist <= ExitInteractDistance)

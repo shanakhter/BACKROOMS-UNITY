@@ -46,6 +46,7 @@ namespace Backrooms.Runtime.AI
         public float DepthSpeedBonus { get; private set; } = 1.0f;
         public bool IsActiveMode { get; private set; }
         public bool IsBlackoutMode { get; private set; }
+        public bool IsCoopMatch { get; set; }
 
         public event Action OnPlayerCaught;
 
@@ -71,7 +72,8 @@ namespace Backrooms.Runtime.AI
 
         private void HandleEntityCaughtPlayer()
         {
-            if (IsActiveMode)
+            // Double safety belt: NEVER kill Host locally during co-op match!
+            if (IsActiveMode && !IsCoopMatch)
                 OnPlayerCaught?.Invoke();
         }
 
@@ -96,6 +98,7 @@ namespace Backrooms.Runtime.AI
                 return;
             }
 
+            primaryEntity.isCoopMatch = IsCoopMatch;
             primaryEntity.SetTargets(this, player, cam, blackoutAggro);
 
             Vector3 spawnPos;
