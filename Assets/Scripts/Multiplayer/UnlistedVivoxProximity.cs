@@ -215,7 +215,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void UpdateParticipantWallOcclusion()
         {
-            if (!VivoxService.Instance.ActiveChannels.TryGetValue(ActiveChannelName, out IReadOnlyList<VivoxParticipant> participants))
+            if (!VivoxService.Instance.ActiveChannels.TryGetValue(ActiveChannelName, out System.Collections.ObjectModel.ReadOnlyCollection<VivoxParticipant> participants))
                 return;
 
             Vector3 ear = _localCamTf.position;
