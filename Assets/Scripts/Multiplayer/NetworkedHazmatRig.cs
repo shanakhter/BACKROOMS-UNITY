@@ -45,6 +45,8 @@ namespace Backrooms.Unlisted.Multiplayer
         public GameObject remoteBeamCone;
         public Transform legLPivot;
         public Transform legRPivot;
+        public Transform armLPivot;
+        public Transform armRPivot;
 
         private MaterialPropertyBlock _mpb;
         private Transform _localPlayerSource;
@@ -61,11 +63,22 @@ namespace Backrooms.Unlisted.Multiplayer
         private bool _lastSentCrouch;
         private bool _hasSentInitial;
 
-        public Vector3 HeadWorldPosition => headPivot != null ? headPivot.position : transform.position + Vector3.up * 1.65f;
+        private Quaternion _headRestRot = Quaternion.identity;
+        private Quaternion _legLRestRot = Quaternion.identity;
+        private Quaternion _legRRestRot = Quaternion.identity;
+        private Quaternion _armLRestRot = Quaternion.identity;
+        private Quaternion _armRRestRot = Quaternion.identity;
+
+        public Vector3 HeadWorldPosition => headPivot != null ? headPivot.position : transform.position + Vector3.up * 0.65f;
 
         private void Awake()
         {
             _mpb = new MaterialPropertyBlock();
+            if (headPivot != null) _headRestRot = headPivot.localRotation;
+            if (legLPivot != null) _legLRestRot = legLPivot.localRotation;
+            if (legRPivot != null) _legRRestRot = legRPivot.localRotation;
+            if (armLPivot != null) _armLRestRot = armLPivot.localRotation;
+            if (armRPivot != null) _armRRestRot = armRPivot.localRotation;
             if (remoteTorchLight != null)
             {
                 // STRICT 60 FPS Android guard: remote flashlights NEVER cast realtime shadows!
@@ -185,19 +198,25 @@ namespace Backrooms.Unlisted.Multiplayer
 
             float pitch = NetPitch.Value;
             if (headPivot != null)
-                headPivot.localRotation = Quaternion.Lerp(headPivot.localRotation, Quaternion.Euler(pitch * 0.65f, 0f, 0f), t);
+                headPivot.localRotation = Quaternion.Lerp(headPivot.localRotation, _headRestRot * Quaternion.Euler(pitch * 0.55f, 0f, 0f), t);
             if (torchPivot != null)
                 torchPivot.localRotation = Quaternion.Lerp(torchPivot.localRotation, Quaternion.Euler(pitch, 0f, 0f), t);
 
-            // Simple procedural walk stride for Hazmat placeholder legs
+            // Additive walk stride preserving real rigged Blender bone rest poses!
             float spd = NetMoveSpeed.Value;
+            float ratio = Mathf.Clamp01(spd / 4.2f);
+            _animPhase += Time.deltaTime * (ratio > 0.05f ? 3.5f + ratio * 6.5f : 0.4f);
+            float amp = ratio * 24f;
             if (legLPivot != null && legRPivot != null)
             {
-                float ratio = Mathf.Clamp01(spd / 4.2f);
-                _animPhase += Time.deltaTime * (ratio > 0.05f ? 3.5f + ratio * 6.5f : 0.4f);
-                float amp = ratio * 26f;
-                legLPivot.localRotation = Quaternion.Euler(Mathf.Sin(_animPhase) * amp, 0f, 0f);
-                legRPivot.localRotation = Quaternion.Euler(-Mathf.Sin(_animPhase) * amp, 0f, 0f);
+                legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * amp, 0f, 0f);
+                legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * amp, 0f, 0f);
+            }
+            if (armLPivot != null && armRPivot != null)
+            {
+                float armAmp = ratio * 16f;
+                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
+                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
             }
 
             // Cull remote teammate flashlight beyond 28m for locked 60 FPS on Adreno 618!

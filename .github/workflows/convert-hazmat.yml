@@ -1,0 +1,43 @@
+name: Convert NBC Hazmat Blend to Mobile LOD FBX + 2K PBR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert-hazmat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blender & Pillow
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender python3-pil
+          blender --version
+
+      - name: Pack crisp 2K PBR textures & URP MetallicSmoothness
+        run: python3 Tools/pack_hazmat_textures.py
+
+      - name: Convert HAZMAT_SUIT_NBC.blend to rigged LOD0/LOD1 FBX
+        run: blender --background --python Tools/export_hazmat_nbc.py
+
+      - name: Inspect outputs
+        run: |
+          ls -lh Assets/Resources/Models/Player/
+          ls -lh Assets/Resources/Models/Player/Textures/
+          cat Assets/Resources/Models/Player/hazmat_report.json
+
+      - name: Remove heavy SourceAssets & commit optimized player assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -rf SourceAssets/HazmatNBC
+          git add Assets/Resources/Models/Player/
+          git rm -rf --ignore-unmatch SourceAssets/HazmatNBC
+          git commit -m "[Phase-5c][Assets] Convert rigged NBC Hazmat BLEND to LOD0 (32k) + LOD1 (10k) FBX and 2K PBR textures [skip ci]"
+          git push origin HEAD:main

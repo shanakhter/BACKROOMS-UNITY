@@ -249,33 +249,108 @@ namespace Backrooms.Editor
             root.AddComponent<NetworkObject>();
             NetworkedHazmatRig rig = root.AddComponent<NetworkedHazmatRig>();
 
-            List<Renderer> body = new List<Renderer>(10);
-            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "Torso", root.transform, new Vector3(0f, 1.15f, 0f), new Vector3(0.46f, 0.48f, 0.32f), suitMat));
-            body.Add(CreateHazmatPart(PrimitiveType.Cube, "OxygenPack", root.transform, new Vector3(0f, 1.24f, -0.24f), new Vector3(0.32f, 0.48f, 0.18f), tankMat));
+            // CRITICAL GROUNDING FIX: Player CharacterController origin is at y = 1.00m (height = 2.0m, center = 0),
+            // so VisualRoot sits at local y = -1.00m -> feet plant dead flat on carpet (world y = 0.00m)!
+            GameObject visualRoot = new GameObject("VisualRoot");
+            visualRoot.transform.SetParent(root.transform, false);
+            visualRoot.transform.localPosition = new Vector3(0f, -1.00f, 0f);
 
-            GameObject headPivot = new GameObject("HeadPivot");
-            headPivot.transform.SetParent(root.transform, false);
-            headPivot.transform.localPosition = new Vector3(0f, 1.62f, 0f);
-            body.Add(CreateHazmatPart(PrimitiveType.Sphere, "Hood", headPivot.transform, new Vector3(0f, 0.10f, 0f), new Vector3(0.32f, 0.34f, 0.32f), suitMat));
-            body.Add(CreateHazmatPart(PrimitiveType.Cube, "Visor", headPivot.transform, new Vector3(0f, 0.10f, 0.13f), new Vector3(0.22f, 0.14f, 0.08f), visorMat));
+            List<Renderer> body = new List<Renderer>(16);
+            GameObject hazmatLod0 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD0.fbx");
+            GameObject hazmatLod1 = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Models/Player/Hazmat_NBC_LOD1.fbx");
+            bool usingRealHazmat = false;
+            Transform headPivotTf = null;
 
-            GameObject legL = new GameObject("LegLPivot");
-            legL.transform.SetParent(root.transform, false);
-            legL.transform.localPosition = new Vector3(-0.14f, 0.78f, 0f);
-            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegL", legL.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+            if (hazmatLod0 != null)
+            {
+                Shader litSh = Shader.Find("Universal Render Pipeline/Lit") ?? simpleLit;
+                Material nbcSuitMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", litSh,
+                    "Assets/Resources/Models/Player/Textures/HazmatSuit_BaseColor.png",
+                    "Assets/Resources/Models/Player/Textures/HazmatSuit_Normal.png",
+                    "Assets/Resources/Models/Player/Textures/HazmatSuit_MetallicSmooth.png", false);
+                Material nbcMaskMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", litSh,
+                    "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
+                    "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
+                    "Assets/Resources/Models/Player/Textures/GasMask_MetallicSmooth.png", false);
+                Material nbcGlassMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", litSh, null, null, null, true);
 
-            GameObject legR = new GameObject("LegRPivot");
-            legR.transform.SetParent(root.transform, false);
-            legR.transform.localPosition = new Vector3(0.14f, 0.78f, 0f);
-            body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegR", legR.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+                GameObject lod0Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod0, visualRoot.transform);
+                lod0Inst.name = "Hazmat_NBC_LOD0";
+                Renderer[] lod0Rends = WireHazmatNbcInstance(lod0Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, body);
+
+                // Hook real rig bones additively (feet flat at y = 0.00m inside VisualRoot, 1.82m tall!)
+                Transform hipB = FindBoneByContains(lod0Inst.transform, "pelvis") ?? FindBoneByContains(lod0Inst.transform, "hip");
+                Transform chestB = FindBoneByContains(lod0Inst.transform, "spine") ?? FindBoneByContains(lod0Inst.transform, "chest");
+                Transform shL = FindBoneByContains(lod0Inst.transform, "upperarm_l") ?? FindBoneByContains(lod0Inst.transform, "arm.l") ?? FindBoneByContains(lod0Inst.transform, "shoulder l");
+                Transform shR = FindBoneByContains(lod0Inst.transform, "upperarm_r") ?? FindBoneByContains(lod0Inst.transform, "arm.r") ?? FindBoneByContains(lod0Inst.transform, "shoulder r");
+                Transform legL = FindBoneByContains(lod0Inst.transform, "thigh_l") ?? FindBoneByContains(lod0Inst.transform, "thigh.l") ?? FindBoneByContains(lod0Inst.transform, "upleg_l");
+                Transform legR = FindBoneByContains(lod0Inst.transform, "thigh_r") ?? FindBoneByContains(lod0Inst.transform, "thigh.r") ?? FindBoneByContains(lod0Inst.transform, "upleg_r");
+                Transform headB = FindBoneByContains(lod0Inst.transform, "head") ?? FindBoneByContains(lod0Inst.transform, "neck");
+
+                Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, visualRoot.transform, 1.82f, hipB, chestB, shL, shR, out string orientLog);
+                rig.headPivot = headB;
+                rig.legLPivot = legL;
+                rig.legRPivot = legR;
+                rig.armLPivot = shL;
+                rig.armRPivot = shR;
+                headPivotTf = headB;
+
+                if (hazmatLod1 != null)
+                {
+                    GameObject lod1Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod1, visualRoot.transform);
+                    lod1Inst.name = "Hazmat_NBC_LOD1";
+                    Renderer[] lod1Rends = WireHazmatNbcInstance(lod1Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, body);
+                    // Match exact normalized transform of LOD0 so swap has zero pop/offset!
+                    lod1Inst.transform.localPosition = lod0Inst.transform.localPosition;
+                    lod1Inst.transform.localRotation = lod0Inst.transform.localRotation;
+                    lod1Inst.transform.localScale = lod0Inst.transform.localScale;
+
+                    LODGroup lg = visualRoot.AddComponent<LODGroup>();
+                    lg.SetLODs(new[]
+                    {
+                        new LOD(0.22f, lod0Rends),
+                        new LOD(0.02f, lod1Rends)
+                    });
+                    lg.RecalculateBounds();
+                }
+
+                usingRealHazmat = true;
+                Debug.Log($"[Phase-5c][Hazmat] Hooked real NBC Hazmat FBX (LOD1={hazmatLod1 != null}) | size={sz} | {orientLog}");
+            }
+            else
+            {
+                body.Add(CreateHazmatPart(PrimitiveType.Capsule, "Torso", visualRoot.transform, new Vector3(0f, 1.15f, 0f), new Vector3(0.46f, 0.48f, 0.32f), suitMat));
+                body.Add(CreateHazmatPart(PrimitiveType.Cube, "OxygenPack", visualRoot.transform, new Vector3(0f, 1.24f, -0.24f), new Vector3(0.32f, 0.48f, 0.18f), tankMat));
+
+                GameObject headPivot = new GameObject("HeadPivot");
+                headPivot.transform.SetParent(visualRoot.transform, false);
+                headPivot.transform.localPosition = new Vector3(0f, 1.62f, 0f);
+                body.Add(CreateHazmatPart(PrimitiveType.Sphere, "Hood", headPivot.transform, new Vector3(0f, 0.10f, 0f), new Vector3(0.32f, 0.34f, 0.32f), suitMat));
+                body.Add(CreateHazmatPart(PrimitiveType.Cube, "Visor", headPivot.transform, new Vector3(0f, 0.10f, 0.13f), new Vector3(0.22f, 0.14f, 0.08f), visorMat));
+                headPivotTf = headPivot.transform;
+
+                GameObject legL = new GameObject("LegLPivot");
+                legL.transform.SetParent(visualRoot.transform, false);
+                legL.transform.localPosition = new Vector3(-0.14f, 0.78f, 0f);
+                body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegL", legL.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+
+                GameObject legR = new GameObject("LegRPivot");
+                legR.transform.SetParent(visualRoot.transform, false);
+                legR.transform.localPosition = new Vector3(0.14f, 0.78f, 0f);
+                body.Add(CreateHazmatPart(PrimitiveType.Capsule, "LegR", legR.transform, new Vector3(0f, -0.38f, 0f), new Vector3(0.18f, 0.40f, 0.18f), suitMat));
+
+                rig.headPivot = headPivotTf;
+                rig.legLPivot = legL.transform;
+                rig.legRPivot = legR.transform;
+            }
 
             // Diegetic color-coded slot patch (01..06) driven via MaterialPropertyBlock (zero floating text!)
-            Renderer patch = CreateHazmatPart(PrimitiveType.Cube, "SlotPatch", root.transform, new Vector3(0f, 1.32f, 0.17f), new Vector3(0.20f, 0.10f, 0.04f), patchMat);
+            Renderer patch = CreateHazmatPart(PrimitiveType.Cube, "SlotPatch", visualRoot.transform, new Vector3(0f, 1.32f, 0.21f), new Vector3(0.18f, 0.09f, 0.03f), patchMat);
 
             // Remote flashlight (STRICT LightShadows.None for locked 60 FPS on Adreno 618!)
             GameObject torchPivot = new GameObject("TorchPivot");
-            torchPivot.transform.SetParent(root.transform, false);
-            torchPivot.transform.localPosition = new Vector3(0.24f, 1.32f, 0.24f);
+            torchPivot.transform.SetParent(visualRoot.transform, false);
+            torchPivot.transform.localPosition = new Vector3(0.24f, 1.32f, 0.26f);
             Light lt = torchPivot.AddComponent<Light>();
             lt.type = LightType.Spot;
             lt.color = new Color(1f, 0.96f, 0.88f, 1f);
@@ -299,17 +374,90 @@ namespace Backrooms.Editor
 
             rig.bodyRenderers = body.ToArray();
             rig.vestPatchRenderer = patch;
-            rig.headPivot = headPivot.transform;
             rig.torchPivot = torchPivot.transform;
             rig.remoteTorchLight = lt;
             rig.remoteBeamCone = coneGo;
-            rig.legLPivot = legL.transform;
-            rig.legRPivot = legR.transform;
+            if (!usingRealHazmat) rig.headPivot = headPivotTf;
 
             string path = $"{MpPrefabsDir}/NetworkedHazmatPlayer.prefab";
             GameObject saved = PrefabUtility.SaveAsPrefabAsset(root, path);
             UnityEngine.Object.DestroyImmediate(root);
             return saved;
+        }
+
+        private static Material BuildHazmatNbcMaterial(string matPath, Shader litSh, string basePath, string normPath, string msPath, bool isGlass)
+        {
+            Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (m == null) m = new Material(litSh);
+            else m.shader = litSh;
+
+            if (isGlass)
+            {
+                m.SetColor("_BaseColor", new Color(0.05f, 0.07f, 0.08f, 0.68f));
+                m.SetFloat("_Smoothness", 0.90f);
+                m.SetFloat("_Metallic", 0.20f);
+                m.SetFloat("_Surface", 1f);
+                m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.renderQueue = (int)RenderQueue.Transparent;
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            }
+            else
+            {
+                Texture2D baseTex = !string.IsNullOrEmpty(basePath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(basePath) : null;
+                Texture2D normTex = !string.IsNullOrEmpty(normPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(normPath) : null;
+                Texture2D msTex = !string.IsNullOrEmpty(msPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(msPath) : null;
+
+                m.SetColor("_BaseColor", Color.white);
+                if (baseTex != null) m.SetTexture("_BaseMap", baseTex);
+                if (normTex != null)
+                {
+                    m.SetTexture("_BumpMap", normTex);
+                    m.SetFloat("_BumpScale", 1.0f);
+                    m.EnableKeyword("_NORMALMAP");
+                }
+                if (msTex != null)
+                {
+                    m.SetTexture("_MetallicGlossMap", msTex);
+                    m.SetFloat("_Smoothness", 1.0f); // Driven by packed alpha (1 - Roughness)
+                    m.EnableKeyword("_METALLICSPECGLOSSMAP");
+                }
+                else
+                {
+                    m.SetFloat("_Smoothness", 0.42f);
+                }
+                m.SetFloat("_Cull", 2f);
+            }
+            SaveMat(m, matPath);
+            return m;
+        }
+
+        private static Renderer[] WireHazmatNbcInstance(GameObject inst, Transform visualRoot, Material suitMat, Material maskMat, Material glassMat, List<Renderer> allBody)
+        {
+            Renderer[] rends = inst.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < rends.Length; i++)
+            {
+                Renderer r = rends[i];
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+
+                string rn = r.gameObject.name.ToLowerInvariant();
+                Material[] src = r.sharedMaterials;
+                int slotCount = Mathf.Max(1, src != null ? src.Length : 1);
+                Material[] dst = new Material[slotCount];
+                for (int mi = 0; mi < slotCount; mi++)
+                {
+                    string mn = (src != null && mi < src.Length && src[mi] != null) ? src[mi].name.ToLowerInvariant() : string.Empty;
+                    if (mn.Contains("glass")) dst[mi] = glassMat;
+                    else if (mn.Contains("mask") || rn.Contains("mask")) dst[mi] = maskMat;
+                    else dst[mi] = suitMat;
+                }
+                r.sharedMaterials = dst;
+                if (!allBody.Contains(r)) allBody.Add(r);
+            }
+            return rends;
         }
 
         private static Renderer CreateHazmatPart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)

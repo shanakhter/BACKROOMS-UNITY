@@ -14,15 +14,36 @@ namespace Backrooms.Editor
     {
         private const string LiminalityTexRoot = "Assets/LiminalityPort/Textures/";
         private const string ArtRoot = "Assets/Resources/Art/";
+        private const string PlayerTexRoot = "Assets/Resources/Models/Player/Textures/";
+        private const string PlayerModelRoot = "Assets/Resources/Models/Player/Hazmat_NBC_";
 
-        public override uint GetVersion() => 4u;
+        public override uint GetVersion() => 5u;
+
+        private void OnPreprocessModel()
+        {
+            string normPath = assetPath.Replace('\\', '/');
+            if (!normPath.StartsWith(PlayerModelRoot, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            ModelImporter mi = (ModelImporter)assetImporter;
+            // Keep ImportStandard so Blender material slot names (GAS_MASK, HAZMAT_SUIT, HAZMAT_SUIT_Glass) survive for URP remapping!
+            mi.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+            mi.isReadable = false;
+            mi.animationType = ModelImporterAnimationType.Generic;
+            mi.maxBonesPerVertex = 4;
+            mi.importBlendShapes = false;
+            mi.importCameras = false;
+            mi.importLights = false;
+            mi.meshCompression = ModelImporterMeshCompression.Medium;
+        }
 
         private void OnPreprocessTexture()
         {
             string normPath = assetPath.Replace('\\', '/');
             bool isLiminality = normPath.StartsWith(LiminalityTexRoot, StringComparison.OrdinalIgnoreCase);
             bool isArt = normPath.StartsWith(ArtRoot, StringComparison.OrdinalIgnoreCase);
-            if (!isLiminality && !isArt)
+            bool isPlayer = normPath.StartsWith(PlayerTexRoot, StringComparison.OrdinalIgnoreCase);
+            if (!isLiminality && !isArt && !isPlayer)
             {
                 return;
             }
@@ -36,6 +57,7 @@ namespace Backrooms.Editor
                             lowName.Contains("_nm") || lowName.Contains("_bump") ||
                             lowName.EndsWith("_n.png") || lowName.EndsWith("_n.tga") || lowName.EndsWith("_n.jpg");
             bool isMask = lowName.EndsWith("_mask.png") || lowName.EndsWith("_metallicgloss.png") ||
+                          lowName.EndsWith("_metallicsmooth.png") ||
                           lowName.EndsWith("_ao.png") || lowName.EndsWith("_roughness.png") ||
                           lowName.EndsWith("_metallic.png");
 
@@ -64,22 +86,23 @@ namespace Backrooms.Editor
                                  lowName.Contains("roof") || lowName.Contains("tile") ||
                                  lowName.Contains("enduit");
 
-            importer.anisoLevel = isArchSurface ? 16 : 4;
+            importer.anisoLevel = isArchSurface ? 16 : (isPlayer ? 8 : 4);
             importer.filterMode = FilterMode.Trilinear;
             importer.mipmapEnabled = true;
             importer.mipMapBias = 0f;
             importer.streamingMipmaps = false;
             importer.isReadable = false;
 
-            int maxSize = (isLiminality && !isArchSurface && lowPath.Contains("sign")) ? 512 : 1024;
+            int maxSize = isPlayer ? (isMask ? 1024 : 2048)
+                : ((isLiminality && !isArchSurface && lowPath.Contains("sign")) ? 512 : 1024);
             importer.maxTextureSize = maxSize;
 
             TextureImporterPlatformSettings android = importer.GetPlatformTextureSettings("Android");
             android.name = "Android";
             android.overridden = true;
             android.maxTextureSize = maxSize;
-            android.format = isArchSurface ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
-            android.compressionQuality = isArchSurface ? 100 : 50;
+            android.format = (isArchSurface || isPlayer) ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6;
+            android.compressionQuality = (isArchSurface || isPlayer) ? 100 : 50;
             android.textureCompression = TextureImporterCompression.Compressed;
             android.allowsAlphaSplitting = false;
             importer.SetPlatformTextureSettings(android);
