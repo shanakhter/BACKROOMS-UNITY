@@ -1,4 +1,5 @@
 import bpy
+import addon_utils
 import json
 import os
 import sys
@@ -10,6 +11,16 @@ LOD1_TARGET_TRIS = 10000
 
 os.makedirs(OUT_DIR, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=os.path.abspath(BLEND_PATH))
+
+# Explicitly enable FBX exporter addon (Ubuntu headless Blender leaves it unloaded by default!)
+fbx_ok = False
+try:
+    addon_utils.enable("io_scene_fbx", default_set=True, persistent=True)
+    props = list(bpy.ops.export_scene.fbx.get_rna_type().properties.keys())
+    print(f"io_scene_fbx enabled | props ({len(props)}): {props[:20]}")
+    fbx_ok = "use_selection" in props
+except Exception as exc:
+    print(f"io_scene_fbx enable note: {exc}")
 
 scene = bpy.context.scene
 print("=== BLEND SCENE SUMMARY ===")
@@ -94,16 +105,25 @@ def duplicate_and_decimate_and_export(tag, target_tris, out_fbx):
     final_tris = count_tris(created_copies)
     print(f"  {tag} finalTris={final_tris}")
 
-    # Export selected copies + armatures
+    # Export selected copies + armatures (ensure nothing is viewport-hidden!)
     bpy.ops.object.select_all(action="DESELECT")
     for a in armatures:
+        a.hide_viewport = False
+        a.hide_set(False)
         a.select_set(True)
     for c in created_copies:
+        c.hide_viewport = False
+        c.hide_set(False)
         c.select_set(True)
     bpy.context.view_layer.objects.active = armatures[0] if armatures else created_copies[0]
 
     has_actions = len(bpy.data.actions) > 0
-    bpy.ops.export_scene.fbx(
+    if not fbx_ok:
+        avail = [m.__name__ for m in addon_utils.modules() if "fbx" in m.__name__.lower() or "gltf" in m.__name__.lower()]
+        raise RuntimeError(f"io_scene_fbx missing 'use_selection' (available exporters: {avail})")
+
+    valid_props = set(bpy.ops.export_scene.fbx.get_rna_type().properties.keys())
+    raw_kwargs = dict(
         filepath=os.path.abspath(out_fbx),
         use_selection=True,
         object_types={"ARMATURE", "MESH"},
@@ -121,6 +141,11 @@ def duplicate_and_decimate_and_export(tag, target_tris, out_fbx):
         bake_anim_use_all_actions=has_actions,
         path_mode="STRIP",
     )
+    filtered_kwargs = {k: v for k, v in raw_kwargs.items() if k in valid_props}
+    dropped = [k for k in raw_kwargs if k not in valid_props]
+    if dropped:
+        print(f"  Note: dropped unsupported FBX kwargs for this Blender version: {dropped}")
+    bpy.ops.export_scene.fbx(**filtered_kwargs)
     print(f"  Exported {out_fbx} ({os.path.getsize(out_fbx) / 1048576:.2f} MB)")
 
     # Remove temporary duplicates so next LOD derives cleanly from pristine source

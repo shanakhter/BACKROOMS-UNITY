@@ -24,7 +24,7 @@ jobs:
         run: python3 Tools/pack_hazmat_textures.py
 
       - name: Convert HAZMAT_SUIT_NBC.blend to rigged LOD0/LOD1 FBX
-        run: blender --background --python Tools/export_hazmat_nbc.py
+        run: blender --background --python-exit-code 1 --python Tools/export_hazmat_nbc.py
 
       - name: Inspect outputs
         run: |

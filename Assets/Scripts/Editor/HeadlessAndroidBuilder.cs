@@ -273,19 +273,21 @@ namespace Backrooms.Editor
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_MetallicSmooth.png", false);
                 Material nbcGlassMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", litSh, null, null, null, true);
+                Material nbcBootsMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", litSh, new Color(0.07f, 0.07f, 0.07f, 1f), 0.28f);
+                Material nbcGlovesMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", litSh, new Color(0.09f, 0.09f, 0.10f, 1f), 0.34f);
 
                 GameObject lod0Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod0, visualRoot.transform);
                 lod0Inst.name = "Hazmat_NBC_LOD0";
-                Renderer[] lod0Rends = WireHazmatNbcInstance(lod0Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, body);
+                Renderer[] lod0Rends = WireHazmatNbcInstance(lod0Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, nbcBootsMat, nbcGlovesMat, body);
 
-                // Hook real rig bones additively (feet flat at y = 0.00m inside VisualRoot, 1.82m tall!)
-                Transform hipB = FindBoneByContains(lod0Inst.transform, "pelvis") ?? FindBoneByContains(lod0Inst.transform, "hip");
-                Transform chestB = FindBoneByContains(lod0Inst.transform, "spine") ?? FindBoneByContains(lod0Inst.transform, "chest");
-                Transform shL = FindBoneByContains(lod0Inst.transform, "upperarm_l") ?? FindBoneByContains(lod0Inst.transform, "arm.l") ?? FindBoneByContains(lod0Inst.transform, "shoulder l");
-                Transform shR = FindBoneByContains(lod0Inst.transform, "upperarm_r") ?? FindBoneByContains(lod0Inst.transform, "arm.r") ?? FindBoneByContains(lod0Inst.transform, "shoulder r");
-                Transform legL = FindBoneByContains(lod0Inst.transform, "thigh_l") ?? FindBoneByContains(lod0Inst.transform, "thigh.l") ?? FindBoneByContains(lod0Inst.transform, "upleg_l");
-                Transform legR = FindBoneByContains(lod0Inst.transform, "thigh_r") ?? FindBoneByContains(lod0Inst.transform, "thigh.r") ?? FindBoneByContains(lod0Inst.transform, "upleg_r");
-                Transform headB = FindBoneByContains(lod0Inst.transform, "head") ?? FindBoneByContains(lod0Inst.transform, "neck");
+                // Hook exact 62-bone Rigify rig ('spine', 'spine.003..005', 'upper_arm.L/R', 'thigh.L/R')
+                Transform hipB = FindBoneByContains(lod0Inst.transform, "pelvis") ?? FindBoneByExact(lod0Inst.transform, "spine") ?? FindBoneByContains(lod0Inst.transform, "hip");
+                Transform chestB = FindBoneByContains(lod0Inst.transform, "spine.003") ?? FindBoneByContains(lod0Inst.transform, "spine.002") ?? FindBoneByContains(lod0Inst.transform, "chest");
+                Transform shL = FindBoneByContains(lod0Inst.transform, "upper_arm.l") ?? FindBoneByContains(lod0Inst.transform, "shoulder.l");
+                Transform shR = FindBoneByContains(lod0Inst.transform, "upper_arm.r") ?? FindBoneByContains(lod0Inst.transform, "shoulder.r");
+                Transform legL = FindBoneByContains(lod0Inst.transform, "thigh.l") ?? FindBoneByContains(lod0Inst.transform, "upleg_l");
+                Transform legR = FindBoneByContains(lod0Inst.transform, "thigh.r") ?? FindBoneByContains(lod0Inst.transform, "upleg_r");
+                Transform headB = FindBoneByContains(lod0Inst.transform, "spine.005") ?? FindBoneByContains(lod0Inst.transform, "head") ?? FindBoneByContains(lod0Inst.transform, "spine.004");
 
                 Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, visualRoot.transform, 1.82f, hipB, chestB, shL, shR, out string orientLog);
                 rig.headPivot = headB;
@@ -299,7 +301,7 @@ namespace Backrooms.Editor
                 {
                     GameObject lod1Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod1, visualRoot.transform);
                     lod1Inst.name = "Hazmat_NBC_LOD1";
-                    Renderer[] lod1Rends = WireHazmatNbcInstance(lod1Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, body);
+                    Renderer[] lod1Rends = WireHazmatNbcInstance(lod1Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, nbcBootsMat, nbcGlovesMat, body);
                     // Match exact normalized transform of LOD0 so swap has zero pop/offset!
                     lod1Inst.transform.localPosition = lod0Inst.transform.localPosition;
                     lod1Inst.transform.localRotation = lod0Inst.transform.localRotation;
@@ -433,7 +435,7 @@ namespace Backrooms.Editor
             return m;
         }
 
-        private static Renderer[] WireHazmatNbcInstance(GameObject inst, Transform visualRoot, Material suitMat, Material maskMat, Material glassMat, List<Renderer> allBody)
+        private static Renderer[] WireHazmatNbcInstance(GameObject inst, Transform visualRoot, Material suitMat, Material maskMat, Material glassMat, Material bootsMat, Material glovesMat, List<Renderer> allBody)
         {
             Renderer[] rends = inst.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < rends.Length; i++)
@@ -451,6 +453,8 @@ namespace Backrooms.Editor
                 {
                     string mn = (src != null && mi < src.Length && src[mi] != null) ? src[mi].name.ToLowerInvariant() : string.Empty;
                     if (mn.Contains("glass")) dst[mi] = glassMat;
+                    else if (mn.Contains("boot") || rn.Contains("boot")) dst[mi] = bootsMat;
+                    else if (mn.Contains("glove") || rn.Contains("hand")) dst[mi] = glovesMat;
                     else if (mn.Contains("mask") || rn.Contains("mask")) dst[mi] = maskMat;
                     else dst[mi] = suitMat;
                 }
@@ -733,6 +737,18 @@ namespace Backrooms.Editor
                 if (t == root) continue;
                 if (t.GetComponentsInChildren<Renderer>(true).Length > 0) continue; // skip mesh wrappers like Head_47 / Body_46
                 if (t.name.ToLowerInvariant().Contains(low)) return t;
+            }
+            return null;
+        }
+
+        private static Transform FindBoneByExact(Transform root, string exactName)
+        {
+            string low = exactName.ToLowerInvariant();
+            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == root) continue;
+                if (t.GetComponentsInChildren<Renderer>(true).Length > 0) continue;
+                if (t.name.ToLowerInvariant() == low) return t;
             }
             return null;
         }
