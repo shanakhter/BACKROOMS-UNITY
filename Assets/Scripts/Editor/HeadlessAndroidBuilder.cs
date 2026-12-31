@@ -276,9 +276,9 @@ namespace Backrooms.Editor
                     "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
                     new Color(0.92f, 0.92f, 0.92f, 1f), 0.22f, 0.85f);
-                // Deep smoked-black tinted visor (kills white specular egg under flashlight!)
-                Material nbcGlassMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", worldSh,
-                    null, null, new Color(0.022f, 0.025f, 0.030f, 1f), 0.16f, 0f);
+                // See-through dark smoked-gray glass visor (URP/Unlit Transparent -> ZERO white glare, full black gas mask visible inside!)
+                Material nbcGlassMat = BuildHazmatSmokedGlassMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", unlit,
+                    new Color(0.03f, 0.035f, 0.04f, 0.42f));
                 Material nbcBootsMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", worldSh,
                     null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
                 Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
@@ -408,6 +408,29 @@ namespace Backrooms.Editor
                 m.DisableKeyword("_NORMALMAP");
             }
             m.enableInstancing = false;
+            SaveMat(m, matPath);
+            return m;
+        }
+
+        private static Material BuildHazmatSmokedGlassMaterial(string matPath, Shader unlitSh, Color smokedTint)
+        {
+            Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (m == null) m = new Material(unlitSh);
+            else m.shader = unlitSh;
+
+            m.SetColor("_BaseColor", smokedTint);
+            m.SetFloat("_Surface", 1f);
+            m.SetFloat("_Blend", 0f);
+            m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_ZWrite", 0f);
+            m.SetFloat("_Cull", 2f); // Front face only -> zero double-layer clouding!
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.renderQueue = (int)RenderQueue.Transparent;
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.SetTexture("_BaseMap", null);
             SaveMat(m, matPath);
             return m;
         }
@@ -855,6 +878,13 @@ namespace Backrooms.Editor
             PlayerSettings.companyName = "UnlistedStudio";
             PlayerSettings.productName = GameTitle;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, AndroidPackageId);
+            // Auto-increment Android bundleVersionCode from CI GITHUB_RUN_NUMBER so every APK updates cleanly in-place!
+            string runNumStr = Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER");
+            if (string.IsNullOrEmpty(runNumStr)) runNumStr = GetArg("-versionCode", "1");
+            if (!int.TryParse(runNumStr, out int verCode) || verCode < 1) verCode = 1;
+            PlayerSettings.Android.bundleVersionCode = verCode;
+            PlayerSettings.bundleVersion = $"0.5.{verCode}";
+            Debug.Log($"[Updater][Version] bundleVersion={PlayerSettings.bundleVersion} (code={verCode})");
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
