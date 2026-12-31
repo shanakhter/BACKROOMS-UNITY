@@ -66,8 +66,8 @@ namespace Backrooms.Runtime.Level0
         public float sprintSpeed = 4.8f;
         public float lookSmoothness = 20f;
         public float mouseSensitivity = 200f;
-        public float standingEyeOffset = 0.77f;
-        public float crouchEyeOffset = 0.425f;
+        public float standingEyeOffset = 0.86f;
+        public float crouchEyeOffset = 0.46f;
 
         private const float DefaultGameplayFov = 70f;
         private const float StandingHeight = 2.0f;

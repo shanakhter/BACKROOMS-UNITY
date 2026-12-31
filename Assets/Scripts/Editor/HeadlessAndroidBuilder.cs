@@ -265,18 +265,24 @@ namespace Backrooms.Editor
 
             if (hazmatLod0 != null)
             {
-                Shader litSh = Shader.Find("Universal Render Pipeline/Lit") ?? simpleLit;
-                Material nbcSuitMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", litSh,
+                // CRITICAL LIGHTING FIX: Use Unlisted/LiminalWorldMap (NOT URP/Lit!) because ambientIntensity=0;
+                // URP/Lit turned the entire suit/legs/hood pure #000000 outside the torch cone!
+                Shader worldSh = Shader.Find("Unlisted/LiminalWorldMap") ?? simpleLit;
+                Material nbcSuitMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", worldSh,
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_Normal.png",
-                    "Assets/Resources/Models/Player/Textures/HazmatSuit_MetallicSmooth.png", false);
-                Material nbcMaskMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", litSh,
+                    new Color(0.98f, 0.96f, 0.90f, 1f), 0.26f, 0.85f);
+                Material nbcMaskMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", worldSh,
                     "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
-                    "Assets/Resources/Models/Player/Textures/GasMask_MetallicSmooth.png", false);
-                Material nbcGlassMat = BuildHazmatNbcMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", litSh, null, null, null, true);
-                Material nbcBootsMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", litSh, new Color(0.07f, 0.07f, 0.07f, 1f), 0.28f);
-                Material nbcGlovesMat = GetOrCreateSimpleMat($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", litSh, new Color(0.09f, 0.09f, 0.10f, 1f), 0.34f);
+                    new Color(0.92f, 0.92f, 0.92f, 1f), 0.22f, 0.85f);
+                // Deep smoked-black tinted visor (kills white specular egg under flashlight!)
+                Material nbcGlassMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", worldSh,
+                    null, null, new Color(0.022f, 0.025f, 0.030f, 1f), 0.16f, 0f);
+                Material nbcBootsMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", worldSh,
+                    null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
+                Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
+                    null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
 
                 GameObject lod0Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod0, visualRoot.transform);
                 lod0Inst.name = "Hazmat_NBC_LOD0";
@@ -291,7 +297,8 @@ namespace Backrooms.Editor
                 Transform legR = FindBoneByContains(lod0Inst.transform, "thigh.r") ?? FindBoneByContains(lod0Inst.transform, "upleg_r");
                 Transform headB = FindBoneByContains(lod0Inst.transform, "spine.005") ?? FindBoneByContains(lod0Inst.transform, "head") ?? FindBoneByContains(lod0Inst.transform, "spine.004");
 
-                Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, visualRoot.transform, 1.82f, hipB, chestB, shL, shR, out string orientLog);
+                // Full realistic human height matching 2.00m player capsule (looks natural under 4.65m ceiling!)
+                Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, visualRoot.transform, 2.02f, hipB, chestB, shL, shR, out string orientLog);
                 rig.headPivot = headB;
                 rig.legLPivot = legL;
                 rig.legRPivot = legR;
@@ -348,13 +355,10 @@ namespace Backrooms.Editor
                 rig.legRPivot = legR.transform;
             }
 
-            // Diegetic color-coded slot patch (01..06) driven via MaterialPropertyBlock (zero floating text!)
-            Renderer patch = CreateHazmatPart(PrimitiveType.Cube, "SlotPatch", visualRoot.transform, new Vector3(0f, 1.32f, 0.21f), new Vector3(0.18f, 0.09f, 0.03f), patchMat);
-
-            // Remote flashlight (STRICT LightShadows.None for locked 60 FPS on Adreno 618!)
+            // Remote flashlight (STRICT LightShadows.None for locked 60 FPS on Adreno 618; no BeamHint cone or chest block!)
             GameObject torchPivot = new GameObject("TorchPivot");
             torchPivot.transform.SetParent(visualRoot.transform, false);
-            torchPivot.transform.localPosition = new Vector3(0.24f, 1.32f, 0.26f);
+            torchPivot.transform.localPosition = new Vector3(0.24f, 1.42f, 0.28f);
             Light lt = torchPivot.AddComponent<Light>();
             lt.type = LightType.Spot;
             lt.color = new Color(1f, 0.96f, 0.88f, 1f);
@@ -364,23 +368,11 @@ namespace Backrooms.Editor
             lt.shadows = LightShadows.None;
             lt.renderMode = LightRenderMode.ForcePixel;
 
-            GameObject coneGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            coneGo.name = "BeamHint";
-            UnityEngine.Object.DestroyImmediate(coneGo.GetComponent<Collider>());
-            coneGo.transform.SetParent(torchPivot.transform, false);
-            coneGo.transform.localPosition = new Vector3(0f, 0f, 0.22f);
-            coneGo.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
-            coneGo.transform.localScale = new Vector3(0.08f, 0.22f, 0.08f);
-            Renderer coneR = coneGo.GetComponent<Renderer>();
-            coneR.sharedMaterial = coneMat;
-            coneR.shadowCastingMode = ShadowCastingMode.Off;
-            coneR.receiveShadows = false;
-
             rig.bodyRenderers = body.ToArray();
-            rig.vestPatchRenderer = patch;
+            rig.vestPatchRenderer = null;
             rig.torchPivot = torchPivot.transform;
             rig.remoteTorchLight = lt;
-            rig.remoteBeamCone = coneGo;
+            rig.remoteBeamCone = null;
             if (!usingRealHazmat) rig.headPivot = headPivotTf;
 
             string path = $"{MpPrefabsDir}/NetworkedHazmatPlayer.prefab";
@@ -389,50 +381,33 @@ namespace Backrooms.Editor
             return saved;
         }
 
-        private static Material BuildHazmatNbcMaterial(string matPath, Shader litSh, string basePath, string normPath, string msPath, bool isGlass)
+        private static Material BuildHazmatWorldMaterial(string matPath, Shader worldSh, string basePath, string normPath, Color tint, float smooth, float bumpScale)
         {
             Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
-            if (m == null) m = new Material(litSh);
-            else m.shader = litSh;
+            if (m == null) m = new Material(worldSh);
+            else m.shader = worldSh;
 
-            if (isGlass)
+            Texture2D baseTex = !string.IsNullOrEmpty(basePath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(basePath) : null;
+            Texture2D normTex = !string.IsNullOrEmpty(normPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(normPath) : null;
+
+            m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Smoothness", smooth);
+            m.SetFloat("_WallHeightRef", A24WorldPlan.StdCeilingY);
+            m.SetFloat("_UseVerticalAO", 0.0f);
+            m.SetFloat("_CeilingLift", 0.0f);
+            m.SetTexture("_BaseMap", baseTex);
+            if (normTex != null && bumpScale > 0.001f)
             {
-                m.SetColor("_BaseColor", new Color(0.05f, 0.07f, 0.08f, 0.68f));
-                m.SetFloat("_Smoothness", 0.90f);
-                m.SetFloat("_Metallic", 0.20f);
-                m.SetFloat("_Surface", 1f);
-                m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
-                m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
-                m.SetFloat("_ZWrite", 0f);
-                m.renderQueue = (int)RenderQueue.Transparent;
-                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.SetTexture("_BumpMap", normTex);
+                m.SetFloat("_BumpScale", bumpScale);
+                m.EnableKeyword("_NORMALMAP");
             }
             else
             {
-                Texture2D baseTex = !string.IsNullOrEmpty(basePath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(basePath) : null;
-                Texture2D normTex = !string.IsNullOrEmpty(normPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(normPath) : null;
-                Texture2D msTex = !string.IsNullOrEmpty(msPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(msPath) : null;
-
-                m.SetColor("_BaseColor", Color.white);
-                if (baseTex != null) m.SetTexture("_BaseMap", baseTex);
-                if (normTex != null)
-                {
-                    m.SetTexture("_BumpMap", normTex);
-                    m.SetFloat("_BumpScale", 1.0f);
-                    m.EnableKeyword("_NORMALMAP");
-                }
-                if (msTex != null)
-                {
-                    m.SetTexture("_MetallicGlossMap", msTex);
-                    m.SetFloat("_Smoothness", 1.0f); // Driven by packed alpha (1 - Roughness)
-                    m.EnableKeyword("_METALLICSPECGLOSSMAP");
-                }
-                else
-                {
-                    m.SetFloat("_Smoothness", 0.42f);
-                }
-                m.SetFloat("_Cull", 2f);
+                m.SetTexture("_BumpMap", null);
+                m.DisableKeyword("_NORMALMAP");
             }
+            m.enableInstancing = false;
             SaveMat(m, matPath);
             return m;
         }
