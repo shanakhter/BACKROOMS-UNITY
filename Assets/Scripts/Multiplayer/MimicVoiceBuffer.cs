@@ -405,9 +405,8 @@ namespace Backrooms.Unlisted.Multiplayer
         public static float DecodeMuLaw(byte ulaw)
         {
             const float mu = 255f;
-            int val = ~ulaw;
-            int sign = (val & 0x80) != 0 ? -1 : 1;
-            int mag = val & 0x7F;
+            int sign = (ulaw & 0x80) != 0 ? -1 : 1;
+            int mag = (~ulaw) & 0x7F;
             float norm = mag / 127f;
             return sign * (Mathf.Pow(1f + mu, norm) - 1f) / mu;
         }
