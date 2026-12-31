@@ -49,6 +49,8 @@ namespace Backrooms.Unlisted.Multiplayer
         private bool _stylesReady;
         private Texture2D _texWhite;
         private Texture2D _texStopBlue;
+        private Texture2D _texMicOn;
+        private Texture2D _texMicOff;
         private GUIStyle _titleStyle;
         private GUIStyle _btnStyle;
         private GUIStyle _btnActiveStyle;
@@ -98,10 +100,17 @@ namespace Backrooms.Unlisted.Multiplayer
                 return;
             }
 
-            // Subtle corner Hi8 mic indicator
+            // Subtle corner Hi8 mic indicator with crisp extracted icon
             bool micLive = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted && vivox.IsConnected;
+            Texture2D micTex = micLive ? _texMicOn : _texMicOff;
             string micLabel = micLive ? "MIC ● LIVE" : "MIC OFF";
-            DrawShadowed(new Rect(safeL + 24f * sc, safeT + 50f * sc, 180f * sc, 24f * sc), micLabel, _subStyle, micLive ? ColRecRed : ColDimWhite);
+            float tx = safeL + 24f * sc;
+            if (micTex != null)
+            {
+                GUI.DrawTexture(new Rect(tx, safeT + 51f * sc, 20f * sc, 20f * sc), micTex, ScaleMode.ScaleToFit);
+                tx += 24f * sc;
+            }
+            DrawShadowed(new Rect(tx, safeT + 50f * sc, 180f * sc, 24f * sc), micLabel, _subStyle, micLive ? ColRecRed : ColDimWhite);
 
             if (netState != null && (MatchPhase)netState.CurrentPhase.Value == MatchPhase.ExitCountdown)
             {
@@ -366,6 +375,8 @@ namespace Backrooms.Unlisted.Multiplayer
             _stylesReady = true;
             _texWhite = MakeSolid(Color.white);
             _texStopBlue = MakeSolid(ColStopBlue);
+            _texMicOn = Resources.Load<Texture2D>("UI/Hi8/mic_on");
+            _texMicOff = Resources.Load<Texture2D>("UI/Hi8/mic_off");
 
             _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _codeStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };

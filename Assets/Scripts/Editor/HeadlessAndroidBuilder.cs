@@ -57,6 +57,7 @@ namespace Backrooms.Editor
             Directory.CreateDirectory(MpPrefabsDir);
 
             ConfigureAndroidPlayerAndAudio();
+            BuildHi8IconsAndAppIcon();
             EnsureAlwaysIncludedShaders();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -950,6 +951,204 @@ namespace Backrooms.Editor
             catch (Exception exc)
             {
                 Debug.LogWarning($"[Backrooms: Unlisted] SteamAudioSettings config skipped: {exc.Message}");
+            }
+        }
+
+        private static void BuildHi8IconsAndAppIcon()
+        {
+            // 1) Luminance-alpha slice 4x4 flat Hi8 VCR icon sheet -> 16 crisp 128x128 transparent RGBA PNGs (zero green chroma halo!)
+            const string sheetPath = "Assets/Art/UI/Hi8IconSheet.jpg";
+            const string uiOutDir = "Assets/Resources/UI/Hi8";
+            if (File.Exists(sheetPath))
+            {
+                Directory.CreateDirectory(uiOutDir);
+                Texture2D sheet = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (sheet.LoadImage(File.ReadAllBytes(sheetPath), false))
+                {
+                    string[] names =
+                    {
+                        "torch", "crouch", "sprint", "mic_on",
+                        "mic_off", "pause", "play", "stop",
+                        "batt_3", "batt_low", "tape", "brackets",
+                        "warning", "exit_door", "speaker", "reticle"
+                    };
+                    int cw = sheet.width / 4;
+                    int ch = sheet.height / 4;
+                    Color32 phosphor = new Color32(230, 227, 214, 255); // #E6E3D6
+                    const int outSize = 128;
+                    int padPx = 14;
+                    int fitSize = outSize - padPx * 2;
+
+                    for (int row = 0; row < 4; row++)
+                    {
+                        int yBase = (3 - row) * ch; // Flip Y: row 0 = top row of image!
+                        for (int col = 0; col < 4; col++)
+                        {
+                            int xBase = col * cw;
+                            int minX = cw, maxX = -1, minY = ch, maxY = -1;
+                            float[] alphaCell = new float[cw * ch];
+
+                            for (int y = 0; y < ch; y++)
+                            {
+                                for (int x = 0; x < cw; x++)
+                                {
+                                    Color c = sheet.GetPixel(xBase + x, yBase + y);
+                                    float luma = c.r * 0.299f + c.g * 0.587f + c.b * 0.114f;
+                                    float a = Mathf.Clamp01((luma - 0.10f) / 0.68f);
+                                    alphaCell[y * cw + x] = a;
+                                    if (a > 0.15f)
+                                    {
+                                        if (x < minX) minX = x;
+                                        if (x > maxX) maxX = x;
+                                        if (y < minY) minY = y;
+                                        if (y > maxY) maxY = y;
+                                    }
+                                }
+                            }
+
+                            Texture2D iconTex = new Texture2D(outSize, outSize, TextureFormat.RGBA32, false);
+                            Color32[] clearBuf = new Color32[outSize * outSize];
+                            iconTex.SetPixels32(clearBuf);
+
+                            if (maxX >= minX && maxY >= minY)
+                            {
+                                int bw = Mathf.Max(1, maxX - minX + 1);
+                                int bh = Mathf.Max(1, maxY - minY + 1);
+                                float scale = fitSize / (float)Mathf.Max(bw, bh);
+                                int dstW = Mathf.Clamp(Mathf.RoundToInt(bw * scale), 1, fitSize);
+                                int dstH = Mathf.Clamp(Mathf.RoundToInt(bh * scale), 1, fitSize);
+                                int ox = (outSize - dstW) / 2;
+                                int oy = (outSize - dstH) / 2;
+
+                                for (int dy = 0; dy < dstH; dy++)
+                                {
+                                    float sy = minY + (dy + 0.5f) / dstH * bh - 0.5f;
+                                    int y0 = Mathf.Clamp(Mathf.FloorToInt(sy), 0, ch - 1);
+                                    int y1 = Mathf.Clamp(y0 + 1, 0, ch - 1);
+                                    float ty = Mathf.Clamp01(sy - y0);
+                                    for (int dx = 0; dx < dstW; dx++)
+                                    {
+                                        float sx = minX + (dx + 0.5f) / dstW * bw - 0.5f;
+                                        int x0 = Mathf.Clamp(Mathf.FloorToInt(sx), 0, cw - 1);
+                                        int x1 = Mathf.Clamp(x0 + 1, 0, cw - 1);
+                                        float tx = Mathf.Clamp01(sx - x0);
+
+                                        float a00 = alphaCell[y0 * cw + x0];
+                                        float a10 = alphaCell[y0 * cw + x1];
+                                        float a01 = alphaCell[y1 * cw + x0];
+                                        float a11 = alphaCell[y1 * cw + x1];
+                                        float a = Mathf.Lerp(Mathf.Lerp(a00, a10, tx), Mathf.Lerp(a01, a11, tx), ty);
+                                        if (a > 0.01f)
+                                        {
+                                            byte ab = (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255);
+                                            iconTex.SetPixel(ox + dx, oy + dy, new Color32(phosphor.r, phosphor.g, phosphor.b, ab));
+                                        }
+                                    }
+                                }
+                            }
+                            iconTex.Apply();
+                            File.WriteAllBytes($"{uiOutDir}/{names[row * 4 + col]}.png", iconTex.EncodeToPNG());
+                            UnityEngine.Object.DestroyImmediate(iconTex);
+                        }
+                    }
+                    Debug.Log($"[Phase-5e][UI] Sliced 16 crisp transparent Hi8 icons (luminance alpha) -> {uiOutDir}/");
+                }
+                UnityEngine.Object.DestroyImmediate(sheet);
+            }
+
+            // 2) Wire Official 1024x1024 A24 Peeking NBC Hazmat Launcher Icon (Legacy, Round & Adaptive!)
+            const string iconSrcPath = "Assets/Art/AppIcon/UnlistedAppIcon.jpg";
+            const string iconPngPath = "Assets/Art/AppIcon/UnlistedAppIcon.png";
+            const string iconFgPath = "Assets/Art/AppIcon/UnlistedAppIcon_FG.png";
+            const string iconBgPath = "Assets/Art/AppIcon/UnlistedAppIcon_BG.png";
+            if (File.Exists(iconSrcPath))
+            {
+                Texture2D raw = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (raw.LoadImage(File.ReadAllBytes(iconSrcPath), false))
+                {
+                    // Full bleed 1024x1024 for Legacy & Round icons
+                    File.WriteAllBytes(iconPngPath, raw.EncodeToPNG());
+
+                    // Padded Adaptive Foreground (safe-zone inset keeps peeking Hazmat + distant entity uncropped on One UI!)
+                    int S = 1024;
+                    Texture2D bg = new Texture2D(S, S, TextureFormat.RGBA32, false);
+                    Color32 darkWall = new Color32(14, 13, 9, 255);
+                    Color32[] bgPx = new Color32[S * S];
+                    for (int i = 0; i < bgPx.Length; i++) bgPx[i] = darkWall;
+                    bg.SetPixels32(bgPx);
+                    bg.Apply();
+                    File.WriteAllBytes(iconBgPath, bg.EncodeToPNG());
+
+                    int inset = 136; // Keeps full face/hand/hallway crisp inside Android Adaptive mask
+                    int inner = S - inset * 2;
+                    Texture2D fg = new Texture2D(S, S, TextureFormat.RGBA32, false);
+                    Color32[] fgPx = new Color32[S * S];
+                    for (int y = 0; y < S; y++)
+                    {
+                        for (int x = 0; x < S; x++)
+                        {
+                            if (x >= inset && x < inset + inner && y >= inset && y < inset + inner)
+                            {
+                                float u = (x - inset + 0.5f) / inner;
+                                float v = (y - inset + 0.5f) / inner;
+                                fgPx[y * S + x] = raw.GetPixelBilinear(u, v);
+                            }
+                            else
+                            {
+                                fgPx[y * S + x] = new Color32(0, 0, 0, 0);
+                            }
+                        }
+                    }
+                    fg.SetPixels32(fgPx);
+                    fg.Apply();
+                    File.WriteAllBytes(iconFgPath, fg.EncodeToPNG());
+
+                    UnityEngine.Object.DestroyImmediate(bg);
+                    UnityEngine.Object.DestroyImmediate(fg);
+                    AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+                    Texture2D iconAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(iconPngPath);
+                    Texture2D bgAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(iconBgPath);
+                    Texture2D fgAsset = AssetDatabase.LoadAssetAtPath<Texture2D>(iconFgPath);
+                    if (iconAsset != null)
+                    {
+                        int[] anySizes = PlayerSettings.GetIconSizes(NamedBuildTarget.Android, IconKind.Any);
+                        Texture2D[] legacyArr = new Texture2D[anySizes.Length];
+                        for (int i = 0; i < legacyArr.Length; i++) legacyArr[i] = iconAsset;
+                        PlayerSettings.SetIcons(NamedBuildTarget.Android, legacyArr, IconKind.Any);
+                        PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { iconAsset }, IconKind.Any);
+
+                        try
+                        {
+                            // Zero UnityEditor.Android asmdef dependency: discover Round & Adaptive kinds dynamically via core UnityEditor API!
+                            PlatformIconKind[] kinds = PlayerSettings.GetSupportedIconKinds(NamedBuildTarget.Android);
+                            for (int ki = 0; ki < kinds.Length; ki++)
+                            {
+                                PlatformIconKind k = kinds[ki];
+                                string kn = k.ToString();
+                                PlatformIcon[] slots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, k);
+                                if (kn.IndexOf("Adaptive", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    for (int i = 0; i < slots.Length; i++)
+                                        slots[i].SetTextures(new[] { bgAsset ?? iconAsset, fgAsset ?? iconAsset });
+                                    PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, k, slots);
+                                }
+                                else if (kn.IndexOf("Round", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    for (int i = 0; i < slots.Length; i++)
+                                        slots[i].SetTexture(iconAsset);
+                                    PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, k, slots);
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.LogWarning($"[Phase-5e][Icon] Adaptive/Round icon note: {ex.Message}");
+                        }
+                        Debug.Log("[Phase-5e][Icon] Assigned official 1024x1024 A24 NBC Hazmat launcher icon (Legacy + Round + Adaptive).");
+                    }
+                }
+                UnityEngine.Object.DestroyImmediate(raw);
             }
         }
 

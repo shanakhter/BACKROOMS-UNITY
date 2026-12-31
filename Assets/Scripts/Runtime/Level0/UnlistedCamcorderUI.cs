@@ -145,6 +145,13 @@ namespace Backrooms.Runtime.Level0
         private Texture2D _texBatt2;
         private Texture2D _texBatt1;
         private Texture2D _texBattLow;
+        private Texture2D _texTorchIcon;
+        private Texture2D _texCrouchIcon;
+        private Texture2D _texSprintIcon;
+        private Texture2D _texExitIcon;
+        private Texture2D _texBracketsIcon;
+        private GUIStyle _menuBareStyle;
+        private GUIStyle _menuAmberStyle;
 
         private GUIStyle _titleStyle;
         private GUIStyle _subHeaderStyle;
@@ -505,39 +512,40 @@ namespace Backrooms.Runtime.Level0
 
         private void DrawMainMenu()
         {
-            Color prev = GUI.color;
-            GUI.color = new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.44f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width * 0.42f, Screen.height), _texWhite);
-            GUI.color = prev;
-
+            // Clean A24 mockup look: bare crisp phosphor-white VCR text + subtle amber bar on active item (zero bulky dark sheet!)
             DrawTopVcrBar();
 
             float x = _safeLeft;
-            float y = _safeTop + 76f * _uiScale;
-            float colW = Mathf.Min(420f * _uiScale, Screen.width * 0.34f);
-            float bh = _minTapPx;
-            float gap = 12f * _uiScale;
+            float y = _safeTop + 72f * _uiScale;
+            float colW = Mathf.Min(360f * _uiScale, Screen.width * 0.30f);
+            float bh = Mathf.Max(_minTapPx * 0.88f, 48f * _uiScale);
+            float gap = 8f * _uiScale;
 
-            DrawShadowedLabel(new Rect(x, y, colW + 180f, 64f * _uiScale), "BACKROOMS:\nUNLISTED", _titleStyle, ColPhosphor);
-            y += 106f * _uiScale;
+            DrawShadowedLabel(new Rect(x, y, colW + 220f, 68f * _uiScale), "BACKROOMS:\nUNLISTED", _titleStyle, ColPhosphor);
+            y += 108f * _uiScale;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), "  ►  SINGLEPLAYER", _menuBtnActiveStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
                 Mode = UiMode.SingleplayerMenu;
+            GUI.Box(new Rect(x - 10f * _uiScale, y + 4f * _uiScale, colW + 10f * _uiScale, bh - 8f * _uiScale), GUIContent.none, _menuAmberStyle);
+            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "SINGLEPLAYER", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), "     MULTIPLAYER", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
                 OnOpenMultiplayerRequested?.Invoke();
+            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "MULTIPLAYER", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), "     SETTINGS", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
             {
                 _settingsReturnMode = UiMode.MainMenu;
                 Mode = UiMode.SettingsMenu;
             }
+            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "SETTINGS", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), "     EXIT", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
                 Application.Quit();
+            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "EXIT", _menuBareStyle, ColPhosphor);
         }
 
         private void DrawSingleplayerMenu()
@@ -746,28 +754,34 @@ namespace Backrooms.Runtime.Level0
             if (showBatt)
             {
                 GUI.DrawTexture(new Rect(_pauseBtnRect.xMin - 58f * _uiScale,
-                    _pauseBtnRect.yMin + (_pauseBtnRect.height - 20f * _uiScale) * 0.5f,
-                    44f * _uiScale, 20f * _uiScale), battTex);
+                    _pauseBtnRect.yMin + (_pauseBtnRect.height - 24f * _uiScale) * 0.5f,
+                    48f * _uiScale, 24f * _uiScale), battTex);
             }
 
             if (GUI.Button(_pauseBtnRect, GUIContent.none, GUIStyle.none))
                 SetPaused(true);
-            GUI.DrawTexture(new Rect(_pauseBtnRect.center.x - 10f * _uiScale, _pauseBtnRect.center.y - 12f * _uiScale, 20f * _uiScale, 24f * _uiScale), _texPauseIcon);
+            GUI.DrawTexture(new Rect(_pauseBtnRect.center.x - 12f * _uiScale, _pauseBtnRect.center.y - 12f * _uiScale, 24f * _uiScale, 24f * _uiScale), _texPauseIcon);
 
-            // Translucent touch controls fading 30% -> 10% idle
+            // Ultra-faint 1998 Hi8 viewfinder corner brackets
             Color prev = GUI.color;
-            GUI.color = new Color(1f, 1f, 1f, _touchAlpha + (TorchIsOn ? 0.12f : 0f));
-            GUI.Box(_torchBtnRect, TorchIsOn ? "TORCH" : "LIGHT", TorchIsOn ? _touchBtnActiveStyle : _touchBtnStyle);
-            GUI.color = new Color(1f, 1f, 1f, _touchAlpha + (_crouchActive ? 0.14f : 0f));
-            GUI.Box(_crouchBtnRect, "CROUCH", _crouchActive ? _touchBtnActiveStyle : _touchBtnStyle);
-            GUI.color = new Color(1f, 1f, 1f, _touchAlpha + (_sprintActive ? 0.14f : 0f));
-            GUI.Box(_sprintBtnRect, "SPRINT", _sprintActive ? _touchBtnActiveStyle : _touchBtnStyle);
+            if (_texBracketsIcon != null)
+            {
+                GUI.color = new Color(1f, 1f, 1f, 0.14f);
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texBracketsIcon, ScaleMode.StretchToFill);
+            }
+
+            // Translucent touch controls fading 30% -> 10% idle with crisp extracted Hi8 icons!
+            DrawIconTouchButton(_torchBtnRect, _texTorchIcon, TorchIsOn ? "TORCH" : "LIGHT", TorchIsOn, _touchAlpha + (TorchIsOn ? 0.14f : 0f));
+            DrawIconTouchButton(_crouchBtnRect, _texCrouchIcon, "CROUCH", _crouchActive, _touchAlpha + (_crouchActive ? 0.16f : 0f));
+            DrawIconTouchButton(_sprintBtnRect, _texSprintIcon, "SPRINT", _sprintActive, _touchAlpha + (_sprintActive ? 0.16f : 0f));
             GUI.color = prev;
 
             if (ShowExitPrompt)
             {
-                if (GUI.Button(_exitUseBtnRect, "OPEN EXIT", _menuBtnActiveStyle))
+                if (GUI.Button(_exitUseBtnRect, _texExitIcon != null ? "    OPEN EXIT" : "OPEN EXIT", _menuBtnActiveStyle))
                     OnExitDoorPressed?.Invoke();
+                if (_texExitIcon != null)
+                    GUI.DrawTexture(new Rect(_exitUseBtnRect.x + 12f * _uiScale, _exitUseBtnRect.center.y - 14f * _uiScale, 28f * _uiScale, 28f * _uiScale), _texExitIcon);
             }
 
             if (_moveFingerId != -1)
@@ -881,18 +895,29 @@ namespace Backrooms.Runtime.Level0
                 _texDarkSheet = MakeSolid(new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.90f));
                 _texStopBlue = MakeSolid(ColStopBlue);
                 _texRecDot = MakeCircleTex(24, ColRecRed);
-                _texPlayIcon = MakePlayTex(24, ColPhosphor);
-                _texPauseIcon = MakePauseTex(24, ColPhosphor);
-                _texBatt3 = MakeBatteryTex(ColPhosphor, 3);
+                _texPlayIcon = Resources.Load<Texture2D>("UI/Hi8/play") ?? MakePlayTex(24, ColPhosphor);
+                _texPauseIcon = Resources.Load<Texture2D>("UI/Hi8/pause") ?? MakePauseTex(24, ColPhosphor);
+                _texBatt3 = Resources.Load<Texture2D>("UI/Hi8/batt_3") ?? MakeBatteryTex(ColPhosphor, 3);
                 _texBatt2 = MakeBatteryTex(ColPhosphor, 2);
                 _texBatt1 = MakeBatteryTex(ColPhosphor, 1);
-                _texBattLow = MakeBatteryTex(ColAmber, 1);
+                _texBattLow = Resources.Load<Texture2D>("UI/Hi8/batt_low") ?? MakeBatteryTex(ColAmber, 1);
+                _texTorchIcon = Resources.Load<Texture2D>("UI/Hi8/torch");
+                _texCrouchIcon = Resources.Load<Texture2D>("UI/Hi8/crouch");
+                _texSprintIcon = Resources.Load<Texture2D>("UI/Hi8/sprint");
+                _texExitIcon = Resources.Load<Texture2D>("UI/Hi8/exit_door");
+                _texBracketsIcon = Resources.Load<Texture2D>("UI/Hi8/brackets");
 
                 _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _titleStyle.normal.textColor = ColPhosphor;
 
                 _subHeaderStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _subHeaderStyle.normal.textColor = ColDimWhite;
+
+                _menuBareStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+                _menuBareStyle.normal.textColor = ColPhosphor;
+
+                _menuAmberStyle = new GUIStyle(GUI.skin.box);
+                _menuAmberStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.72f));
 
                 _menuBtnStyle = new GUIStyle(GUI.skin.box) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 12, 0, 0) };
                 _menuBtnStyle.normal.background = MakeSolid(new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.56f));
@@ -923,11 +948,30 @@ namespace Backrooms.Runtime.Level0
             _subHeaderStyle.fontSize = Mathf.RoundToInt(14f * _uiScale);
             _menuBtnStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
             _menuBtnActiveStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
+            _menuBareStyle.fontSize = Mathf.RoundToInt(22f * _uiScale);
             _menuCardSubStyle.fontSize = Mathf.RoundToInt(12f * _uiScale);
             _hudTextStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
             _hudRightStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
             _touchBtnStyle.fontSize = Mathf.RoundToInt(13f * _uiScale);
             _touchBtnActiveStyle.fontSize = Mathf.RoundToInt(13f * _uiScale);
+        }
+
+        private void DrawIconTouchButton(Rect r, Texture2D icon, string label, bool active, float alpha)
+        {
+            Color prev = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, alpha);
+            GUI.Box(r, icon != null ? GUIContent.none : new GUIContent(label), active ? _touchBtnActiveStyle : _touchBtnStyle);
+            if (icon != null)
+            {
+                float isz = Mathf.Min(r.height * 0.56f, 34f * _uiScale);
+                GUI.DrawTexture(new Rect(r.center.x - isz * 0.5f, r.y + 5f * _uiScale, isz, isz), icon, ScaleMode.ScaleToFit);
+                GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha + 0.18f));
+                TextAnchor prevAlign = _menuCardSubStyle.alignment;
+                _menuCardSubStyle.alignment = TextAnchor.MiddleCenter;
+                DrawShadowedLabel(new Rect(r.x, r.yMax - 19f * _uiScale, r.width, 17f * _uiScale), label, _menuCardSubStyle, active ? ColPhosphor : ColDimWhite);
+                _menuCardSubStyle.alignment = prevAlign;
+            }
+            GUI.color = prev;
         }
 
         private static Texture2D MakeSolid(Color c)
