@@ -223,7 +223,7 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer || NetworkManager.Singleton.CustomMessagingManager == null)
                 return;
-            using (var writer = new Unity.Collections.FastBufferWriter(16, Unity.Collections.Allocator.Temp))
+            using (var writer = new FastBufferWriter(16, Unity.Collections.Allocator.Temp))
             {
                 writer.WriteValueSafe((byte)1); // cmd = StartTape
                 writer.WriteValueSafe(seed);
@@ -236,7 +236,7 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             if (NetworkManager.Singleton == null || NetworkManager.Singleton.IsServer || !NetworkManager.Singleton.IsClient || NetworkManager.Singleton.CustomMessagingManager == null)
                 return;
-            using (var writer = new Unity.Collections.FastBufferWriter(8, Unity.Collections.Allocator.Temp))
+            using (var writer = new FastBufferWriter(8, Unity.Collections.Allocator.Temp))
             {
                 writer.WriteValueSafe((byte)2); // cmd = ClientReadyAck
                 writer.WriteValueSafe(seed);
@@ -244,7 +244,7 @@ namespace Backrooms.Unlisted.Multiplayer
             }
         }
 
-        private void OnCtrlMessageReceived(ulong senderClientId, Unity.Collections.FastBufferReader reader)
+        private void OnCtrlMessageReceived(ulong senderClientId, FastBufferReader reader)
         {
             if (!reader.TryBeginRead(1)) return;
             reader.ReadValueSafe(out byte cmd);
