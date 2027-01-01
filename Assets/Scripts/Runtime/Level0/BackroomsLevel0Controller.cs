@@ -3,6 +3,7 @@ using SteamAudio;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using Backrooms.Core.Math;
 using Backrooms.Runtime.AI;
 using Backrooms.Runtime.Audio;
 using Backrooms.Runtime.World.A24;
@@ -42,6 +43,7 @@ namespace Backrooms.Runtime.Level0
         public Func<bool> IsExternalInputBlocked;
         public Action OnDrawExternalOverlay;
         public Func<bool> IsExternalCoopActive;
+        public Func<bool> IsExternalSpectatorActive;
         public Action<float, float, float> OnDrawExternalInMatchHud;
 
         public Transform LocalPlayerTransform => _playerTf;
@@ -92,6 +94,7 @@ namespace Backrooms.Runtime.Level0
         private FlashlightFlickerController _torchFlicker;
         private UnlistedVhsController _vhs;
         private UnlistedAutoUpdater _updater;
+        private BlackoutBreathEffect _breath;
 
         private Volume _globalVolume;
         private ColorAdjustments _colorAdjust;
@@ -120,6 +123,9 @@ namespace Backrooms.Runtime.Level0
         private int _menuVantageIdx;
         private float _battery01 = 1f;
         private bool _panicActive;
+        private bool _spectatorActive;
+        private int _externalBlackoutWave = 1;
+        private float _externalCoopThreat01;
 
         // T-108 run state
         private int _baseSeed = 1337;
@@ -155,7 +161,10 @@ namespace Backrooms.Runtime.Level0
             // Build initial live menu A24 liminal world deterministically
             _baseSeed = UnityEngine.Random.Range(1000, 999999);
             if (worldGenerator != null)
+            {
+                worldGenerator.SetAnomalyFootstepClips(footstepClips);
                 worldGenerator.GenerateWorld(_baseSeed, 1, _cameraTf, false);
+            }
 
             if (horrorDirector != null)
             {
@@ -199,6 +208,10 @@ namespace Backrooms.Runtime.Level0
         public void TeleportLocalPlayerForMp(Vector3 pos, float yawDeg, bool enterPlaying, bool isBlackout)
         {
             Time.timeScale = 1f;
+            if (_spectatorActive) ExitSpectatorMode();
+            _externalCoopThreat01 = 0f;
+            worldGenerator?.SetAnomalyContext(false, 0f);
+            _breath?.Tick(0f, false, 0f);
             _controller.enabled = false;
             _playerTf.position = pos;
             _playerTf.rotation = Quaternion.Euler(0f, yawDeg, 0f);
@@ -216,6 +229,7 @@ namespace Backrooms.Runtime.Level0
             {
                 _battery01 = 1f;
                 _blackoutWave = 1;
+                _externalBlackoutWave = 1;
                 _blackoutWaveTimer = 0f;
                 _blackoutWave5Active = false;
                 _pendingExitAdvance = false;
@@ -240,6 +254,11 @@ namespace Backrooms.Runtime.Level0
         public void ReturnToMenuForMp()
         {
             Time.timeScale = 1f;
+            if (_spectatorActive) ExitSpectatorMode();
+            _externalCoopThreat01 = 0f;
+            _externalBlackoutWave = 1;
+            worldGenerator?.SetAnomalyContext(false, 0f);
+            _breath?.Tick(0f, false, 0f);
             _pendingExitAdvance = false;
             _isCrouching = false;
             _torchFlicker?.SetFlickerActive(false);
@@ -261,6 +280,7 @@ namespace Backrooms.Runtime.Level0
 
         public void ApplyLocalMpThreatFeedback(float threat01, bool playStinger)
         {
+            _externalCoopThreat01 = Mathf.Clamp01(threat01);
             if (playStinger) PlayEntityStinger();
             float vhsPanic = Mathf.InverseLerp(0.45f, 1.0f, threat01) * 0.55f;
             _vhs?.SetPanicLevel(vhsPanic);
@@ -273,6 +293,72 @@ namespace Backrooms.Runtime.Level0
             {
                 _panicActive = false;
                 _bodyCam?.ClearPanicOverride(1.0f);
+            }
+        }
+
+        public void EnterSpectatorMode()
+        {
+            _spectatorActive = true;
+            if (_controller != null) _controller.enabled = false;
+            _head = Vector2.zero;
+            _headVel = Vector2.zero;
+            if (_bodyCam != null)
+            {
+                _bodyCam.SetMotionState(Vector3.zero, false, true, Vector2.zero);
+                _bodyCam.IsEnabled = false;
+            }
+            _zoom?.ResetZoomImmediate();
+            if (_zoom != null) _zoom.enabled = false;
+            _torch?.SetExternalForceOff(true);
+            if (_ui != null)
+            {
+                _ui.SuppressGameplayControlsForSpectator = true;
+                _ui.ShowExitPrompt = false;
+            }
+            _breath?.Tick(0f, false, 0f);
+            _vhs?.TriggerGlitchBurst(0.75f, 0.50f);
+        }
+
+        public void ApplySpectatorPose(Vector3 eyePos, Quaternion eyeRot)
+        {
+            if (_playerTf == null || _headMountTf == null || _bodyCamPivotTf == null) return;
+            Vector3 euler = eyeRot.eulerAngles;
+            _playerTf.position = eyePos - Vector3.up * standingEyeOffset;
+            _playerTf.rotation = Quaternion.Euler(0f, euler.y, 0f);
+            _headMountTf.localPosition = new Vector3(0f, standingEyeOffset, 0f);
+            _headMountTf.localRotation = Quaternion.Euler(euler.x, 0f, 0f);
+            _bodyCamPivotTf.localPosition = Vector3.zero;
+            _bodyCamPivotTf.localRotation = Quaternion.identity;
+        }
+
+        public void TriggerSpectatorSwitchGlitch()
+        {
+            _vhs?.TriggerGlitchBurst(0.65f, 0.35f);
+        }
+
+        public void ApplySpectatorThreatFeedback(float threat01)
+        {
+            float vhsPanic = Mathf.InverseLerp(0.45f, 1.0f, threat01) * 0.45f;
+            _vhs?.SetPanicLevel(vhsPanic);
+        }
+
+        public void ExitSpectatorMode()
+        {
+            _spectatorActive = false;
+            if (_bodyCam != null) _bodyCam.IsEnabled = true;
+            if (_zoom != null) _zoom.enabled = true;
+            _torch?.SetExternalForceOff(false);
+            if (_ui != null) _ui.SuppressGameplayControlsForSpectator = false;
+            _vhs?.SetPanicLevel(0f);
+        }
+
+        public void SetExternalBlackoutWave(int wave)
+        {
+            _externalBlackoutWave = Mathf.Max(1, wave);
+            bool coopActive = IsExternalCoopActive != null && IsExternalCoopActive();
+            if (_ui != null && coopActive && _ui.Mode == UnlistedCamcorderUI.UiMode.Playing && _ui.ActivePlayMode == GamePlayMode.Blackout)
+            {
+                _ui.SetModeBanner(GamePlayMode.Blackout, _currentDepth, _externalBlackoutWave);
             }
         }
 
@@ -400,6 +486,10 @@ namespace Backrooms.Runtime.Level0
         private void StartPlayMode(GamePlayMode mode, bool freshRun)
         {
             Time.timeScale = 1f;
+            if (_spectatorActive) ExitSpectatorMode();
+            _externalCoopThreat01 = 0f;
+            worldGenerator?.SetAnomalyContext(false, 0f);
+            _breath?.Tick(0f, false, 0f);
             _pendingExitAdvance = false;
             _exitTransitionTimer = 0f;
 
@@ -473,6 +563,11 @@ namespace Backrooms.Runtime.Level0
                 OnLeaveCoopRequested?.Invoke();
             }
             Time.timeScale = 1f;
+            if (_spectatorActive) ExitSpectatorMode();
+            _externalCoopThreat01 = 0f;
+            _externalBlackoutWave = 1;
+            worldGenerator?.SetAnomalyContext(false, 0f);
+            _breath?.Tick(0f, false, 0f);
             _pendingExitAdvance = false;
             _isCrouching = false;
             _torchFlicker?.SetFlickerActive(false);
@@ -619,6 +714,7 @@ namespace Backrooms.Runtime.Level0
             camObj.AddComponent<AudioListener>();
             camObj.AddComponent<SteamAudioListener>();
             _cameraTf = camObj.transform;
+            _breath = camObj.AddComponent<BlackoutBreathEffect>();
 
             _footstepSource = player.AddComponent<AudioSource>();
             _footstepSource.spatialBlend = 0f;
@@ -684,6 +780,8 @@ namespace Backrooms.Runtime.Level0
 
             if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing)
             {
+                worldGenerator?.SetAnomalyContext(false, 0f);
+                _breath?.Tick(rawUnscaledDt, false, 0f);
                 _vhs?.SetTurnVelocity(0f, 0f, Mathf.Max(0.001f, rawUnscaledDt));
                 if (_ui != null && (_ui.Mode == UnlistedCamcorderUI.UiMode.MainMenu ||
                                     _ui.Mode == UnlistedCamcorderUI.UiMode.SingleplayerMenu ||
@@ -714,6 +812,15 @@ namespace Backrooms.Runtime.Level0
                     StartPlayMode(_ui.ActivePlayMode, false);
                     return;
                 }
+            }
+
+            if (IsExternalSpectatorActive != null && IsExternalSpectatorActive())
+            {
+                worldGenerator?.Tick(dt, _playerTf.position);
+                worldGenerator?.SetAnomalyContext(false, 0f);
+                _breath?.Tick(dt, false, 0f);
+                _vhs?.SetTurnVelocity(0f, 0f, dt);
+                return;
             }
 
             TouchCommandState cmd = _ui.SampleGameplayInput(rawUnscaledDt);
@@ -749,6 +856,8 @@ namespace Backrooms.Runtime.Level0
             if (IsExternalInputBlocked != null && IsExternalInputBlocked())
             {
                 _ui.ShowExitPrompt = false;
+                worldGenerator?.SetAnomalyContext(false, 0f);
+                _breath?.Tick(dt, false, 0f);
                 return;
             }
 
@@ -795,6 +904,18 @@ namespace Backrooms.Runtime.Level0
                     _bodyCam?.ClearPanicOverride(1.0f);
                 }
             }
+
+            float threat01 = (horrorDirector != null && horrorDirector.IsActiveMode)
+                ? horrorDirector.Threat01
+                : _externalCoopThreat01;
+            worldGenerator?.SetAnomalyContext(!(IsExternalInputBlocked != null && IsExternalInputBlocked()), threat01);
+
+            bool isBlackout = _ui.ActivePlayMode == GamePlayMode.Blackout;
+            int activeWave = coopActive ? _externalBlackoutWave : _blackoutWave;
+            bool emitBreath = BlackoutBreathEvaluator.ShouldEmitBlackoutBreath(isBlackout, activeWave, true);
+            float speed01 = Mathf.Clamp01(LocalMoveSpeed / Mathf.Max(0.1f, sprintSpeed));
+            float activity01 = Mathf.Max(speed01, Mathf.InverseLerp(0.25f, 0.85f, threat01));
+            _breath?.Tick(dt, emitBreath, activity01);
 
             _targetLook = cmd.LookDelta;
 #if UNITY_EDITOR || UNITY_STANDALONE

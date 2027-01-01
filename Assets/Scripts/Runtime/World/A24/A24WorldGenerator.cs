@@ -23,6 +23,7 @@ namespace Backrooms.Runtime.World.A24
 
         [Header("Shader & Real Liminality Materials")]
         public Shader liminalWorldShader;
+        public Shader dustMotesShader;
         public Material wallMat;
         public Material carpetMat;
         public Material roofMat;
@@ -62,6 +63,13 @@ namespace Backrooms.Runtime.World.A24
         private readonly List<AudioSource> _humSources = new List<AudioSource>(10);
         private AudioSource _exitDraftSource;
         private AudioSource _relaySource;
+
+        private GameObject _dustMotesGo;
+        private Material _dustMotesMat;
+        private A24HallwayAnomalyController _anomalyController;
+        private AudioClip[] _anomalyFootstepClips;
+        private bool _allowAnomalies;
+        private float _anomalyThreat01;
 
         private readonly float[] _rowTarget = { 1f, 1f, 1f, 1f, 1f, 1f };
         private readonly float[] _rowCurrent = { 1f, 1f, 1f, 1f, 1f, 1f };
@@ -134,6 +142,20 @@ namespace Backrooms.Runtime.World.A24
 
             // 5) Attach prime-length 3D occluded ballast hum beds + Exit Draft audio
             SetupAudio(audioListener);
+
+            // 6) Build single-batch ambient dust motes & pre-allocate rare hallway anomalies
+            Transform worldRoot = (_built != null && _built.Root != null) ? _built.Root.transform : transform;
+            Shader dustSh = dustMotesShader != null ? dustMotesShader : Shader.Find("Unlisted/DustMotes");
+            _dustMotesGo = A24DustMotesBuilder.Build(ActivePlan, dustSh, worldRoot);
+            if (_dustMotesGo != null)
+            {
+                MeshRenderer dmr = _dustMotesGo.GetComponent<MeshRenderer>();
+                if (dmr != null) _dustMotesMat = dmr.sharedMaterial;
+            }
+
+            _anomalyController = new A24HallwayAnomalyController();
+            _anomalyController.Initialize(ActivePlan, worldRoot, audioListener, diffuserDarkMat, relayClickClip, _anomalyFootstepClips);
+            _anomalyController.SetContext(_allowAnomalies, _anomalyThreat01);
 
             swTotal.Stop();
             Debug.Log($"[T-109b][A24World] seed={mapSeed} depth={depth} | total={swTotal.Elapsed.TotalMilliseconds:F1}ms (plan={genMs:F1}, lm={lightMs:F1}, mesh={meshMs:F1}, nav={navMs:F1}) | " +
@@ -305,6 +327,19 @@ namespace Backrooms.Runtime.World.A24
             }
         }
 
+        public void SetAnomalyFootstepClips(AudioClip[] clips)
+        {
+            _anomalyFootstepClips = clips;
+            _anomalyController?.SetFootstepClips(clips);
+        }
+
+        public void SetAnomalyContext(bool allowAnomalies, float threat01)
+        {
+            _allowAnomalies = allowAnomalies;
+            _anomalyThreat01 = threat01;
+            _anomalyController?.SetContext(allowAnomalies, threat01);
+        }
+
         public void Tick(float dt, Vector3 playerWorldPos)
         {
             if (_exitDoorOpening && _built != null && _built.ExitDoorPivot != null)
@@ -335,6 +370,7 @@ namespace Backrooms.Runtime.World.A24
             _loneFlickerVal = Mathf.Lerp(_loneFlickerVal, flickTarget, 1f - Mathf.Exp(-18f * dt));
 
             PushLightingUniforms();
+            _anomalyController?.Tick(dt, playerWorldPos);
         }
 
         private void PushLightingUniforms()
@@ -358,6 +394,25 @@ namespace Backrooms.Runtime.World.A24
                 Destroy(_navData);
                 _navData = null;
             }
+
+            if (_anomalyController != null)
+            {
+                _anomalyController.Dispose();
+                _anomalyController = null;
+            }
+
+            if (_dustMotesMat != null)
+            {
+                Destroy(_dustMotesMat);
+                _dustMotesMat = null;
+            }
+            if (_dustMotesGo != null && (_built == null || _built.Root == null))
+            {
+                MeshFilter dmf = _dustMotesGo.GetComponent<MeshFilter>();
+                if (dmf != null && dmf.sharedMesh != null) Destroy(dmf.sharedMesh);
+                Destroy(_dustMotesGo);
+            }
+            _dustMotesGo = null;
 
             _humSources.Clear();
             _exitDraftSource = null;

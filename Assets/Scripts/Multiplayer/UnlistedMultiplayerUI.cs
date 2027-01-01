@@ -1,6 +1,8 @@
 using System;
-using UnityEngine;
+using Backrooms.Core.Math;
 using Backrooms.Runtime.Level0;
+using Unity.Netcode;
+using UnityEngine;
 
 namespace Backrooms.Unlisted.Multiplayer
 {
@@ -38,6 +40,9 @@ namespace Backrooms.Unlisted.Multiplayer
         public event Action OnToggleReadyRequested;
         public event Action OnToggleMicRequested;
         public event Action OnCycleModeRequested;
+        public event Action<UnlistedMultiplayerMode> OnSelectModeRequested;
+        public event Action OnSpectatePrevRequested;
+        public event Action OnSpectateNextRequested;
         public event Action OnStartTapeRequested;
         public event Action OnPlayAgainRequested;
 
@@ -82,7 +87,16 @@ namespace Backrooms.Unlisted.Multiplayer
                 DrawStopSummary(safeL, safeT, w, h, sc, bh, gap, session, netState);
         }
 
-        public void RenderInMatchHudExtras(UnlistedMatchNetworkState netState, UnlistedVivoxProximity vivox, bool localPlayerDown, float sc, float safeL, float safeT)
+        public void RenderInMatchHudExtras(
+            UnlistedMatchNetworkState netState,
+            UnlistedVivoxProximity vivox,
+            bool localPlayerDown,
+            float sc,
+            float safeL,
+            float safeT,
+            byte spectatedSlot = 0,
+            int spectateIdx = 0,
+            int spectateCount = 0)
         {
             EnsureStyles();
             ScaleFonts(sc);
@@ -92,25 +106,96 @@ namespace Backrooms.Unlisted.Multiplayer
                 UnlistedUiSkin.ClearFrost();
                 UnlistedUiSkin skin = UnlistedUiSkin.Shared;
                 skin.ApplyScale(sc);
-                skin.DrawStopBlueBackdrop(Screen.width, Screen.height);
-                DrawShadowed(new Rect(safeL, safeT + 90f * sc, 820f * sc, 60f * sc), "SIGNAL LOST — MISSING", _titleStyle, UnlistedUiSkin.ColRecRed);
-                DrawShadowed(new Rect(safeL, safeT + 158f * sc, 820f * sc, 38f * sc), "WAITING FOR SQUAD TO ESCAPE OR FALL...", _labelStyle, ColPhosphor);
-                if (GUI.Button(new Rect(safeL, safeT + 220f * sc, 240f * sc, 56f * sc), "LEAVE TAPE", skin.BtnDarkStyle))
+
+                float w = Mathf.Max(1f, Screen.width);
+                float h = Mathf.Max(1f, Screen.height);
+                float dpi = Screen.dpi > 10f ? Screen.dpi / 160f : sc;
+                float bh = Mathf.Max(48f * dpi, 54f * sc);
+                float safeR = Mathf.Min(Screen.safeArea.xMax - 12f, w * 0.95f);
+                float safeB = Mathf.Min(h - Screen.safeArea.yMin - 12f, h * 0.95f);
+
+                if (spectateCount > 0 && spectatedSlot > 0)
+                {
+                    if (Mathf.PingPong(Time.unscaledTime * 2.0f, 1.0f) > 0.35f)
+                        GUI.DrawTexture(new Rect(safeL, safeT + 56f * sc, 16f * sc, 16f * sc), skin.RecDot);
+
+                    DrawShadowed(new Rect(safeL + 24f * sc, safeT + 48f * sc, 520f * sc, 34f * sc),
+                        $"CAM {spectatedSlot:00}  ·  UNIT {spectatedSlot:00}", _labelStyle, UnlistedUiSkin.ColAmberBright);
+                    DrawShadowed(new Rect(safeL + 24f * sc, safeT + 82f * sc, 320f * sc, 26f * sc),
+                        $"FEED {spectateIdx + 1}/{spectateCount}", _subStyle, ColDimWhite);
+                }
+                else
+                {
+                    DrawShadowed(new Rect(safeL, safeT + 50f * sc, 520f * sc, 36f * sc),
+                        "SIGNAL SEARCHING...", _labelStyle, ColAmber);
+                }
+
+                float leaveW = 200f * sc;
+                float leaveH = Mathf.Max(48f * dpi, 50f * sc);
+                if (GUI.Button(new Rect(safeR - leaveW, safeT, leaveW, leaveH), "LEAVE TAPE", skin.BtnDarkStyle))
                     OnLeaveLobbyRequested?.Invoke();
+
+                float bw = 210f * sc;
+                float by = safeB - bh;
+                if (spectateCount > 1)
+                {
+                    if (GUI.Button(new Rect(safeL, by, bw, bh), "< PREV CAM", skin.BtnDarkStyle))
+                        OnSpectatePrevRequested?.Invoke();
+                    if (GUI.Button(new Rect(safeR - bw, by, bw, bh), "NEXT CAM >", skin.BtnDarkStyle))
+                        OnSpectateNextRequested?.Invoke();
+
+                    Event ev = Event.current;
+                    if (ev != null && ev.type == EventType.KeyDown)
+                    {
+                        if (ev.keyCode == KeyCode.LeftBracket || ev.keyCode == KeyCode.LeftArrow)
+                        {
+                            ev.Use();
+                            OnSpectatePrevRequested?.Invoke();
+                        }
+                        else if (ev.keyCode == KeyCode.RightBracket || ev.keyCode == KeyCode.RightArrow)
+                        {
+                            ev.Use();
+                            OnSpectateNextRequested?.Invoke();
+                        }
+                    }
+                }
+                else if (spectateCount == 1)
+                {
+                    DrawShadowed(new Rect(safeL, by + 10f * sc, 300f * sc, 32f * sc), "ONLY SURVIVOR", _subStyle, ColDimWhite);
+                }
+
+                if (netState != null && (MatchPhase)netState.CurrentPhase.Value == MatchPhase.ExitCountdown)
+                {
+                    float rem = Mathf.Max(0f, netState.ExitCountdownRemaining.Value);
+                    string banner = $"EXIT SEALING: {rem:00.0}s";
+                    float banW = 420f * sc;
+                    DrawShadowed(new Rect((Screen.width - banW) * 0.5f, safeT + 10f * sc, banW, 44f * sc), banner, _titleStyle, ColAmber);
+                }
+
+                if (!string.IsNullOrEmpty(DisconnectNotice))
+                {
+                    UnlistedUiSkin.ClearFrost();
+                    UnlistedUiSkin.Shared.DrawStopBlueBackdrop(Screen.width, Screen.height);
+                    DrawShadowed(new Rect(safeL, safeT + 120f * sc, 800f * sc, 56f * sc), DisconnectNotice, _titleStyle, ColPhosphor);
+                }
                 return;
             }
 
-            // Subtle corner Hi8 mic indicator with crisp extracted icon
-            bool micLive = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted && vivox.IsConnected;
+            // Unified corner Hi8 mic indicator matching Lobby status 100%
+            MicUiState micState = vivox != null ? vivox.GetLocalMicUiState() : MicUiState.NoMic;
+            bool micLive = micState == MicUiState.Live;
             Texture2D micTex = micLive ? _texMicOn : _texMicOff;
-            string micLabel = micLive ? "MIC ● LIVE" : "MIC OFF";
+            string micLabel = MicStatusResolver.ToDisplayLabel(micState);
+            Color micCol = micLive
+                ? ColRecRed
+                : (micState == MicUiState.Linking || micState == MicUiState.Muted ? ColAmber : ColDimWhite);
             float tx = safeL + 24f * sc;
             if (micTex != null)
             {
                 GUI.DrawTexture(new Rect(tx, safeT + 51f * sc, 20f * sc, 20f * sc), micTex, ScaleMode.ScaleToFit);
                 tx += 24f * sc;
             }
-            DrawShadowed(new Rect(tx, safeT + 50f * sc, 180f * sc, 24f * sc), micLabel, _subStyle, micLive ? ColRecRed : ColDimWhite);
+            DrawShadowed(new Rect(tx, safeT + 50f * sc, 220f * sc, 24f * sc), micLabel, _subStyle, micCol);
 
             if (netState != null && (MatchPhase)netState.CurrentPhase.Value == MatchPhase.ExitCountdown)
             {
@@ -250,17 +335,38 @@ namespace Backrooms.Unlisted.Multiplayer
             }
             y += 62f * sc;
 
-            // Segmented mode bar (SEPARATED | MIMIC | BLACKOUT)
+            // Segmented mode bar (SEPARATED | MIMIC | BLACKOUT) — Host direct tap, Clients read-only
             UnlistedMultiplayerMode mode = netState != null ? (UnlistedMultiplayerMode)netState.ActiveMode.Value : UnlistedMultiplayerMode.Separated;
             Rect modePill = new Rect(px + pad, y, 520f * sc, 44f * sc);
             GUI.Box(modePill, GUIContent.none, skin.PillDarkStyle);
-            if (isHost && GUI.Button(modePill, GUIContent.none, GUIStyle.none))
-                OnCycleModeRequested?.Invoke();
+            if (isHost)
+            {
+                Rect segSep = new Rect(modePill.x, modePill.y, 182f * sc, modePill.height);
+                Rect segMim = new Rect(modePill.x + 182f * sc, modePill.y, 126f * sc, modePill.height);
+                Rect segBlk = new Rect(modePill.x + 308f * sc, modePill.y, 212f * sc, modePill.height);
+
+                if (GUI.Button(segSep, GUIContent.none, GUIStyle.none))
+                    OnSelectModeRequested?.Invoke(UnlistedMultiplayerMode.Separated);
+                if (GUI.Button(segMim, GUIContent.none, GUIStyle.none))
+                    OnSelectModeRequested?.Invoke(UnlistedMultiplayerMode.Mimic);
+                if (GUI.Button(segBlk, GUIContent.none, GUIStyle.none))
+                    OnSelectModeRequested?.Invoke(UnlistedMultiplayerMode.Blackout);
+            }
             DrawShadowed(new Rect(modePill.x + 22f * sc, modePill.y, 158f * sc, modePill.height), "SEPARATED", _subStyle, mode == UnlistedMultiplayerMode.Separated ? ColPhosphor : ColDimWhite);
             DrawShadowed(new Rect(modePill.x + 182f * sc, modePill.y, 18f * sc, modePill.height), "|", _subStyle, ColDimWhite);
             DrawShadowed(new Rect(modePill.x + 204f * sc, modePill.y, 102f * sc, modePill.height), "MIMIC", _subStyle, mode == UnlistedMultiplayerMode.Mimic ? ColPhosphor : ColDimWhite);
             DrawShadowed(new Rect(modePill.x + 308f * sc, modePill.y, 18f * sc, modePill.height), "|", _subStyle, ColDimWhite);
             DrawShadowed(new Rect(modePill.x + 330f * sc, modePill.y, 166f * sc, modePill.height), "BLACKOUT", _subStyle, mode == UnlistedMultiplayerMode.Blackout ? ColPhosphor : ColDimWhite);
+
+            Rect activeUnderline = mode == UnlistedMultiplayerMode.Separated
+                ? new Rect(modePill.x + 20f * sc, modePill.yMax - 5f * sc, 150f * sc, 3f * sc)
+                : mode == UnlistedMultiplayerMode.Mimic
+                    ? new Rect(modePill.x + 202f * sc, modePill.yMax - 5f * sc, 94f * sc, 3f * sc)
+                    : new Rect(modePill.x + 328f * sc, modePill.yMax - 5f * sc, 166f * sc, 3f * sc);
+            Color prevLine = GUI.color;
+            GUI.color = UnlistedUiSkin.ColAmberBright;
+            GUI.DrawTexture(activeUnderline, skin.White);
+            GUI.color = prevLine;
             y += 60f * sc;
 
             // Exact 3x2 grid of unit cards & dashed EMPTY SLOT cards
@@ -268,6 +374,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 ? session.ActiveSession.Players.Count : 0;
             int ngoCount = (netState != null && netState.Roster != null) ? netState.Roster.Count : 0;
             int displayCount = ngoCount > 0 ? ngoCount : sessionPlayerCount;
+            ulong localCid = NetworkManager.Singleton != null ? NetworkManager.Singleton.LocalClientId : ulong.MaxValue;
 
             float gGap = 18f * sc;
             float slotW = (innerW - gGap * 2f) / 3f;
@@ -286,9 +393,25 @@ namespace Backrooms.Unlisted.Multiplayer
                     DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 18f * sc, sr.width - 32f * sc, 30f * sc), e.Callsign.ToString(), _labelStyle, ColPhosphor);
                     string roleTxt = e.IsHost ? "HOST  ·  READY" : (e.IsReady ? "·  READY" : "·  WAITING");
                     DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 52f * sc, sr.width - 32f * sc, 24f * sc), roleTxt, _subStyle, e.IsHost ? UnlistedUiSkin.ColAmberBright : ColDimWhite);
-                    if (e.MicGranted)
-                        GUI.DrawTexture(new Rect(sr.x + 18f * sc, sr.y + 82f * sc, 12f * sc, 12f * sc), skin.AmberDot);
-                    DrawShadowed(new Rect(sr.x + (e.MicGranted ? 36f : 18f) * sc, sr.y + 76f * sc, sr.width - 48f * sc, 24f * sc), e.MicGranted ? "MIC ON" : "·  MIC OFF", _subStyle, e.MicGranted ? ColPhosphor : ColDimWhite);
+
+                    bool isLocalCard = e.ClientId == localCid;
+                    MicUiState cardMic = (isLocalCard && vivox != null) ? vivox.GetLocalMicUiState() : (MicUiState)e.MicStatus;
+                    bool speaking = vivox != null && vivox.IsSlotSpeaking(e.SlotIndex);
+
+                    Color prevDot = GUI.color;
+                    GUI.color = speaking
+                        ? new Color(0.32f, 0.92f, 0.48f, 1f)
+                        : (cardMic == MicUiState.Live
+                            ? new Color(UnlistedUiSkin.ColAmberBright.r, UnlistedUiSkin.ColAmberBright.g, UnlistedUiSkin.ColAmberBright.b, 0.85f)
+                            : new Color(0.60f, 0.58f, 0.52f, 0.25f));
+                    GUI.DrawTexture(new Rect(sr.x + 18f * sc, sr.y + 82f * sc, 12f * sc, 12f * sc), skin.AmberDot);
+                    GUI.color = prevDot;
+
+                    string micCardTxt = speaking ? "SPEAKING" : MicStatusResolver.ToDisplayLabel(cardMic);
+                    Color micCardCol = speaking
+                        ? new Color(0.45f, 0.95f, 0.58f, 1f)
+                        : (cardMic == MicUiState.Live ? ColPhosphor : (cardMic == MicUiState.Linking || cardMic == MicUiState.Muted ? ColAmber : ColDimWhite));
+                    DrawShadowed(new Rect(sr.x + 36f * sc, sr.y + 76f * sc, sr.width - 48f * sc, 24f * sc), micCardTxt, _subStyle, micCardCol);
                 }
                 else if (i < sessionPlayerCount)
                 {
@@ -338,8 +461,9 @@ namespace Backrooms.Unlisted.Multiplayer
                 ax += 186f * sc;
             }
 
-            bool micOn = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted;
-            if (GUI.Button(new Rect(ax, footY - 4f * sc, 210f * sc, abH), micOn ? "MIC ON" : "MIC TOGGLE", micOn ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
+            MicUiState localMic = vivox != null ? vivox.GetLocalMicUiState() : MicUiState.NoMic;
+            string micBtnLabel = MicStatusResolver.ToDisplayLabel(localMic);
+            if (GUI.Button(new Rect(ax, footY - 4f * sc, 220f * sc, abH), micBtnLabel, localMic == MicUiState.Live ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
                 OnToggleMicRequested?.Invoke();
 
             if (GUI.Button(new Rect(px + pw - pad - 154f * sc, footY - 4f * sc, 154f * sc, abH), "LEAVE", skin.BtnDarkStyle))

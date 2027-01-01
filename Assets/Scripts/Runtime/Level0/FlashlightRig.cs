@@ -45,6 +45,7 @@ namespace Backrooms.Runtime.Level0
         private float _flickerIntensityMult = 1f;
         private float _flickerRangeOverride = -1f;
         private bool _flickerForceOff;
+        private bool _externalForceOff;
 
         public void Initialize(Transform cameraTransform)
         {
@@ -105,6 +106,19 @@ namespace Backrooms.Runtime.Level0
             _flickerForceOff = forceOff;
         }
 
+        public void SetExternalForceOff(bool forceOff)
+        {
+            _externalForceOff = forceOff;
+            if (!forceOff)
+            {
+                _ledRamp = IsOn ? 1f : 0f;
+            }
+            if (_spotLight != null)
+            {
+                _spotLight.enabled = !forceOff && IsOn;
+            }
+        }
+
         public void Tick(float dt)
         {
             if (_pivot == null || _cameraTf == null) return;
@@ -119,14 +133,14 @@ namespace Backrooms.Runtime.Level0
             _pivot.localPosition = _smoothedLocalOffset;
             _pivot.localRotation = desiredLocalRot;
 
-            float targetRamp = (IsOn && !_flickerForceOff) ? 1f : 0f;
+            float targetRamp = (IsOn && !_flickerForceOff && !_externalForceOff) ? 1f : 0f;
             _ledRamp = Mathf.Lerp(_ledRamp, targetRamp, 1f - Mathf.Exp(-24f * dt));
             if (_spotLight != null)
             {
                 float finalIntensity = baseIntensity * _ledRamp * _flickerIntensityMult;
                 _spotLight.intensity = finalIntensity;
                 _spotLight.range = _flickerRangeOverride > 0.1f ? _flickerRangeOverride : baseRange;
-                _spotLight.enabled = _ledRamp > 0.02f && !_flickerForceOff && finalIntensity > 0.005f;
+                _spotLight.enabled = !_externalForceOff && _ledRamp > 0.02f && !_flickerForceOff && finalIntensity > 0.005f;
             }
         }
     }

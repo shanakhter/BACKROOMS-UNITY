@@ -36,6 +36,7 @@ namespace Backrooms.Unlisted.Multiplayer
         public event Action<int> OnBlackoutWaveChanged;
         public event Action OnMatchSummaryReady;
         public event Action<Vector3, byte[], float> OnMimicLureClientReceived;
+        public event Action<ulong, float> OnClientVoiceNoiseReported;
 
         private float _worldWaitTimer;
         private float _blackoutClock;
@@ -110,6 +111,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 IsAlive = inLobby,
                 IsEscaped = false,
                 MicGranted = false,
+                MicStatus = 0,
                 WorldLoaded = false
             });
             SyncRigSlotForClient(clientId, slot);
@@ -227,10 +229,39 @@ namespace Backrooms.Unlisted.Multiplayer
                 {
                     PlayerRosterEntry e = Roster[i];
                     e.MicGranted = granted;
+                    if (!granted)
+                        e.MicStatus = 0;
+                    else if (e.MicStatus == 0)
+                        e.MicStatus = 2;
                     Roster[i] = e;
                     break;
                 }
             }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void SetMicStatusServerRpc(byte status, RpcParams rpcParams = default)
+        {
+            ulong sender = rpcParams.Receive.SenderClientId;
+            byte clamped = (byte)Mathf.Clamp(status, 0, 3);
+            for (int i = 0; i < Roster.Count; i++)
+            {
+                if (Roster[i].ClientId == sender)
+                {
+                    PlayerRosterEntry e = Roster[i];
+                    e.MicStatus = clamped;
+                    e.MicGranted = clamped != 0;
+                    Roster[i] = e;
+                    break;
+                }
+            }
+        }
+
+        [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
+        public void ReportVoiceNoiseServerRpc(float filteredLevel01, RpcParams rpcParams = default)
+        {
+            if (float.IsNaN(filteredLevel01) || float.IsInfinity(filteredLevel01)) return;
+            OnClientVoiceNoiseReported?.Invoke(rpcParams.Receive.SenderClientId, Mathf.Clamp01(filteredLevel01));
         }
 
         [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]

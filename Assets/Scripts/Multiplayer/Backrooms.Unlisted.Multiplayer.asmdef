@@ -2,6 +2,7 @@
   "name": "Backrooms.Unlisted.Multiplayer",
   "rootNamespace": "Backrooms.Unlisted.Multiplayer",
   "references": [
+    "Backrooms.Core",
     "Backrooms.Runtime",
     "Unity.Netcode.Runtime",
     "Unity.Collections",

@@ -30,6 +30,7 @@ namespace Backrooms.Unlisted.Multiplayer
         public bool IsAlive;
         public bool IsEscaped;
         public bool MicGranted;
+        public byte MicStatus; // 0=NoMic, 1=Linking, 2=Muted, 3=Live (MicStatusResolver.MicUiState)
         public bool WorldLoaded;
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
@@ -42,6 +43,7 @@ namespace Backrooms.Unlisted.Multiplayer
             serializer.SerializeValue(ref IsAlive);
             serializer.SerializeValue(ref IsEscaped);
             serializer.SerializeValue(ref MicGranted);
+            serializer.SerializeValue(ref MicStatus);
             serializer.SerializeValue(ref WorldLoaded);
         }
 
@@ -55,6 +57,7 @@ namespace Backrooms.Unlisted.Multiplayer
                    IsAlive == other.IsAlive &&
                    IsEscaped == other.IsEscaped &&
                    MicGranted == other.MicGranted &&
+                   MicStatus == other.MicStatus &&
                    WorldLoaded == other.WorldLoaded;
         }
     }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Backrooms.Core.Math;
 using Unity.Netcode;
 using UnityEngine;
 using Backrooms.Runtime.AI;
@@ -31,7 +32,7 @@ namespace Backrooms.Unlisted.Multiplayer
         private bool _initialized;
         private bool _localReady;
         private bool _syncedReadyState;
-        private bool _syncedMicGranted;
+        private byte _syncedMicStatus;
         private bool _hasSyncedMic;
         private bool _worldReadySent;
         private bool _ctrlMsgRegistered;
@@ -42,6 +43,17 @@ namespace Backrooms.Unlisted.Multiplayer
         private readonly List<Transform> _aliveSquadScratch = new List<Transform>(6);
         private readonly List<bool> _aliveTorchScratch = new List<bool>(6);
         private readonly List<bool> _aliveCrouchScratch = new List<bool>(6);
+        private readonly List<Vector3> _aliveAimOriginScratch = new List<Vector3>(6);
+        private readonly List<Vector3> _aliveAimForwardScratch = new List<Vector3>(6);
+        private readonly List<SpectatorCandidate> _spectateRosterScratch = new List<SpectatorCandidate>(6);
+        private readonly List<SpectatorCandidate> _spectatableSlots = new List<SpectatorCandidate>(6);
+        private readonly Dictionary<ulong, float> _voiceNoiseCooldownByClient = new Dictionary<ulong, float>(6);
+        private ulong _spectatedClientId;
+        private byte _spectatedSlot;
+        private int _spectatedIndex = -1;
+        private NetworkedHazmatRig _spectatedRig;
+        private bool _spectatorModeEntered;
+        private float _spectatorThreatSmoothed;
         private float _aiTargetSyncTimer;
         private float _entitySyncTimer;
         private float _entityHeartbeatTimer;
@@ -77,6 +89,7 @@ namespace Backrooms.Unlisted.Multiplayer
             if (mimicBuffer == null) mimicBuffer = FindFirstObjectByType<MimicVoiceBuffer>() ?? gameObject.AddComponent<MimicVoiceBuffer>();
 
             vivox.BindLocalCamera(_ctrl.LocalCameraTransform);
+            vivox.OnLocalVoiceNoiseSample += HandleLocalVoiceNoiseSample;
             mimicBuffer.BindListener(_ctrl.LocalCameraTransform);
             sessionManager.OnDisconnectedNotice += HandleDisconnectAbort;
 
@@ -88,6 +101,9 @@ namespace Backrooms.Unlisted.Multiplayer
             Ui.OnToggleReadyRequested += HandleToggleReady;
             Ui.OnToggleMicRequested += HandleToggleMic;
             Ui.OnCycleModeRequested += HandleCycleMode;
+            Ui.OnSelectModeRequested += HandleSelectMode;
+            Ui.OnSpectatePrevRequested += HandleSpectatePrev;
+            Ui.OnSpectateNextRequested += HandleSpectateNext;
             Ui.OnStartTapeRequested += HandleStartTape;
             Ui.OnPlayAgainRequested += HandlePlayAgain;
 
@@ -95,9 +111,19 @@ namespace Backrooms.Unlisted.Multiplayer
             _ctrl.OnLeaveCoopRequested += HandleLeaveLobby;
             _ctrl.IsExternalOverlayActive = () => Ui != null && Ui.CurrentScreen != UnlistedMultiplayerUI.MpScreen.Closed;
             _ctrl.IsExternalInputBlocked = () => IsCoopMatchActive && IsLocalPlayerDown;
+            _ctrl.IsExternalSpectatorActive = () => IsCoopMatchActive && IsLocalPlayerDown && _spectatorModeEntered;
             _ctrl.OnDrawExternalOverlay = () => Ui?.RenderOverlay(sessionManager, UnlistedMatchNetworkState.Instance, vivox);
             _ctrl.IsExternalCoopActive = () => IsCoopMatchActive;
-            _ctrl.OnDrawExternalInMatchHud = (sc, safeL, safeT) => Ui?.RenderInMatchHudExtras(UnlistedMatchNetworkState.Instance, vivox, IsLocalPlayerDown, sc, safeL, safeT);
+            _ctrl.OnDrawExternalInMatchHud = (sc, safeL, safeT) => Ui?.RenderInMatchHudExtras(
+                UnlistedMatchNetworkState.Instance,
+                vivox,
+                IsLocalPlayerDown,
+                sc,
+                safeL,
+                safeT,
+                _spectatedSlot,
+                _spectatedIndex,
+                _spectatableSlots.Count);
 
             if (_director != null && _director.primaryEntity != null)
             {
@@ -114,6 +140,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 _ctrl.OnLeaveCoopRequested -= HandleLeaveLobby;
             }
             if (sessionManager != null) sessionManager.OnDisconnectedNotice -= HandleDisconnectAbort;
+            if (vivox != null) vivox.OnLocalVoiceNoiseSample -= HandleLocalVoiceNoiseSample;
             if (_director != null && _director.primaryEntity != null)
             {
                 _director.primaryEntity.OnMimicLureTriggered -= HandleHostMimicLure;
@@ -207,8 +234,9 @@ namespace Backrooms.Unlisted.Multiplayer
             await vivox.JoinRoomVoiceAsync(sessionManager.SessionId, fallbackSlot);
             if (MatchStateReady)
             {
-                _activeMatchState.SetMicGrantedServerRpc(vivox.MicPermissionGranted);
-                _syncedMicGranted = vivox.MicPermissionGranted;
+                byte micByte = (byte)vivox.GetLocalMicUiState();
+                _activeMatchState.SetMicStatusServerRpc(micByte);
+                _syncedMicStatus = micByte;
                 _hasSyncedMic = true;
             }
         }
@@ -290,6 +318,8 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             IsCoopMatchActive = false;
             IsLocalPlayerDown = false;
+            ResetSpectatorState();
+            _ctrl?.SetExternalBlackoutWave(1);
             _lastObservedPhase = MatchPhase.Lobby;
             _lastLoadedSeed = 0;
             _worldReadySent = false;
@@ -322,6 +352,8 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             IsCoopMatchActive = false;
             IsLocalPlayerDown = false;
+            ResetSpectatorState();
+            _ctrl?.SetExternalBlackoutWave(1);
             _lastObservedPhase = MatchPhase.Lobby;
             _lastLoadedSeed = 0;
             _worldReadySent = false;
@@ -363,11 +395,11 @@ namespace Backrooms.Unlisted.Multiplayer
         private void HandleToggleMic()
         {
             vivox?.ToggleMicMute();
-            bool granted = vivox != null && vivox.MicPermissionGranted;
             if (MatchStateReady)
             {
-                _activeMatchState.SetMicGrantedServerRpc(granted);
-                _syncedMicGranted = granted;
+                byte micByte = (byte)(vivox != null ? vivox.GetLocalMicUiState() : MicUiState.NoMic);
+                _activeMatchState.SetMicStatusServerRpc(micByte);
+                _syncedMicStatus = micByte;
                 _hasSyncedMic = true;
             }
         }
@@ -375,6 +407,21 @@ namespace Backrooms.Unlisted.Multiplayer
         private void HandleCycleMode()
         {
             if (MatchStateReady) _activeMatchState.ServerCycleMode();
+        }
+
+        private void HandleSelectMode(UnlistedMultiplayerMode mode)
+        {
+            if (MatchStateReady) _activeMatchState.ServerSetMode(mode);
+        }
+
+        private void HandleSpectatePrev()
+        {
+            StepSpectatorTarget(-1);
+        }
+
+        private void HandleSpectateNext()
+        {
+            StepSpectatorTarget(1);
         }
 
         private void HandleStartTape()
@@ -417,6 +464,7 @@ namespace Backrooms.Unlisted.Multiplayer
             _activeMatchState.OnBlackoutWaveChanged += HandleWaveChanged;
             _activeMatchState.OnMatchSummaryReady += HandleSummaryReady;
             _activeMatchState.OnMimicLureClientReceived += HandleMimicLureClient;
+            _activeMatchState.OnClientVoiceNoiseReported += HandleClientVoiceNoiseReported;
         }
 
         private void UnbindMatchStateEvents()
@@ -427,6 +475,7 @@ namespace Backrooms.Unlisted.Multiplayer
             _activeMatchState.OnBlackoutWaveChanged -= HandleWaveChanged;
             _activeMatchState.OnMatchSummaryReady -= HandleSummaryReady;
             _activeMatchState.OnMimicLureClientReceived -= HandleMimicLureClient;
+            _activeMatchState.OnClientVoiceNoiseReported -= HandleClientVoiceNoiseReported;
             _activeMatchState = null;
         }
 
@@ -435,6 +484,8 @@ namespace Backrooms.Unlisted.Multiplayer
             if (_worldReadySent && _lastLoadedSeed == mapSeed && mapSeed != 0)
                 return;
 
+            ResetSpectatorState();
+            _ctrl?.SetExternalBlackoutWave(1);
             _lastObservedPhase = MatchPhase.LoadingWorld;
             _lastLoadedSeed = mapSeed;
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.LoadingWorld;
@@ -500,12 +551,15 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleMatchStarted()
         {
+            ResetSpectatorState();
+            _voiceNoiseCooldownByClient.Clear();
             _lastObservedPhase = MatchPhase.InMatch;
             IsCoopMatchActive = true;
             IsLocalPlayerDown = false;
             Ui.CurrentScreen = UnlistedMultiplayerUI.MpScreen.Closed;
             _exitEvaluateArmed = 0f;
             _exitRpcCooldown = 0f;
+            _ctrl?.SetExternalBlackoutWave(_activeMatchState != null ? _activeMatchState.BlackoutWave.Value : 1);
 
             if (sessionManager != null && sessionManager.IsHost && _director != null && _ctrl != null)
             {
@@ -532,6 +586,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void HandleWaveChanged(int wave)
         {
+            _ctrl?.SetExternalBlackoutWave(wave);
             if (_worldGen == null) return;
             if (wave >= 5)
             {
@@ -554,6 +609,8 @@ namespace Backrooms.Unlisted.Multiplayer
             _lastObservedPhase = MatchPhase.VcrStopSummary;
             IsCoopMatchActive = false;
             IsLocalPlayerDown = false;
+            ResetSpectatorState();
+            _ctrl?.SetExternalBlackoutWave(1);
             mimicBuffer?.WipeAllBuffers();
             if (_ctrl != null && _director != null)
             {
@@ -604,12 +661,57 @@ namespace Backrooms.Unlisted.Multiplayer
             Debug.LogWarning($"[T-109][Coop] Caught target '{targetTf.name}' did not match any NetworkedHazmatRig; ignoring safely.");
         }
 
+        private void HandleLocalVoiceNoiseSample(float level01)
+        {
+            if (!IsCoopMatchActive || IsLocalPlayerDown || _ctrl == null || _ctrl.LocalPlayerTransform == null)
+                return;
+
+            if (sessionManager != null && sessionManager.IsHost)
+            {
+                float radius = VoiceNoiseMapper.ComputeAlertRadiusMeters(level01, _ctrl.LocalIsCrouching);
+                if (radius > 0.5f)
+                    _director?.ReportPlayerNoise(_ctrl.LocalPlayerTransform.position, radius);
+            }
+            else if (MatchStateReady && level01 > VoiceNoiseMapper.WhisperCutoffLevel01)
+            {
+                _activeMatchState.ReportVoiceNoiseServerRpc(level01);
+            }
+        }
+
+        private void HandleClientVoiceNoiseReported(ulong senderId, float level01)
+        {
+            if (sessionManager == null || !sessionManager.IsHost || !MatchStateReady)
+                return;
+
+            MatchPhase phase = (MatchPhase)_activeMatchState.CurrentPhase.Value;
+            if (phase != MatchPhase.InMatch && phase != MatchPhase.ExitCountdown)
+                return;
+
+            if (!_activeMatchState.IsClientAlive(senderId))
+                return;
+
+            float now = Time.unscaledTime;
+            if (_voiceNoiseCooldownByClient.TryGetValue(senderId, out float lastAt) && (now - lastAt) < 0.12f)
+                return;
+            _voiceNoiseCooldownByClient[senderId] = now;
+
+            NetworkedHazmatRig rig = FindRigByClientId(senderId);
+            if (rig == null)
+                return;
+
+            float radius = VoiceNoiseMapper.ComputeAlertRadiusMeters(level01, rig.NetCrouching.Value);
+            if (radius > 0.5f)
+                _director?.ReportPlayerNoise(rig.transform.position, radius);
+        }
+
         private void PushAliveSquadTargetsToAi()
         {
             if (_director == null || _director.primaryEntity == null) return;
             _aliveSquadScratch.Clear();
             _aliveTorchScratch.Clear();
             _aliveCrouchScratch.Clear();
+            _aliveAimOriginScratch.Clear();
+            _aliveAimForwardScratch.Clear();
             for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
             {
                 NetworkedHazmatRig r = NetworkedHazmatRig.ActivePlayers[i];
@@ -621,8 +723,25 @@ namespace Backrooms.Unlisted.Multiplayer
                 _aliveSquadScratch.Add(r.transform);
                 _aliveTorchScratch.Add(r.IsOwner && _ctrl != null ? _ctrl.LocalTorchIsOn : r.NetFlashlightOn.Value);
                 _aliveCrouchScratch.Add(r.IsOwner && _ctrl != null ? _ctrl.LocalIsCrouching : r.NetCrouching.Value);
+
+                if (r.IsOwner && _ctrl != null && _ctrl.LocalCameraTransform != null)
+                {
+                    _aliveAimOriginScratch.Add(_ctrl.LocalCameraTransform.position);
+                    _aliveAimForwardScratch.Add(_ctrl.LocalCameraTransform.forward);
+                }
+                else
+                {
+                    Quaternion aimRot = Quaternion.Euler(Mathf.DeltaAngle(0f, r.NetPitch.Value), r.transform.eulerAngles.y, 0f);
+                    _aliveAimOriginScratch.Add(r.HeadWorldPosition);
+                    _aliveAimForwardScratch.Add(aimRot * Vector3.forward);
+                }
             }
-            _director.primaryEntity.SetSquadTargets(_aliveSquadScratch, _aliveTorchScratch, _aliveCrouchScratch);
+            _director.primaryEntity.SetSquadTargets(
+                _aliveSquadScratch,
+                _aliveTorchScratch,
+                _aliveCrouchScratch,
+                _aliveAimOriginScratch,
+                _aliveAimForwardScratch);
         }
 
         private void Update()
@@ -647,11 +766,11 @@ namespace Backrooms.Unlisted.Multiplayer
                         _activeMatchState.SetReadyStateServerRpc(_localReady);
                         _syncedReadyState = _localReady;
                     }
-                    bool curMic = vivox != null && vivox.MicPermissionGranted;
-                    if (!_hasSyncedMic || _syncedMicGranted != curMic)
+                    byte curMicByte = (byte)(vivox != null ? vivox.GetLocalMicUiState() : MicUiState.NoMic);
+                    if (!_hasSyncedMic || _syncedMicStatus != curMicByte)
                     {
-                        _activeMatchState.SetMicGrantedServerRpc(curMic);
-                        _syncedMicGranted = curMic;
+                        _activeMatchState.SetMicStatusServerRpc(curMicByte);
+                        _syncedMicStatus = curMicByte;
                         _hasSyncedMic = true;
                     }
 
@@ -701,6 +820,13 @@ namespace Backrooms.Unlisted.Multiplayer
             {
                 IsLocalPlayerDown = true;
                 _ctrl?.TriggerLocalMpDownFeedback();
+                _spectatorModeEntered = true;
+                _ctrl?.EnterSpectatorMode();
+                UpdateSpectatorMode(0f);
+            }
+            else if (IsLocalPlayerDown)
+            {
+                UpdateSpectatorMode(Time.deltaTime);
             }
 
             // Push local player state to own NetworkedHazmatRig (~18 Hz, delta-compressed!)
@@ -712,7 +838,8 @@ namespace Backrooms.Unlisted.Multiplayer
                     if (rig != null && rig.IsOwner)
                     {
                         rig.BindLocalSources(localTf, camTf);
-                        rig.PushLocalState(localTf.position, localTf.eulerAngles.y, camTf.localEulerAngles.x, _ctrl.LocalTorchIsOn, _ctrl.LocalMoveSpeed, _ctrl.LocalIsCrouching);
+                        float pitchDeg = Mathf.Clamp(Mathf.DeltaAngle(0f, camTf.eulerAngles.x), -90f, 90f);
+                        rig.PushLocalState(localTf.position, localTf.eulerAngles.y, pitchDeg, _ctrl.LocalTorchIsOn, _ctrl.LocalMoveSpeed, _ctrl.LocalIsCrouching);
                         break;
                     }
                 }
@@ -770,23 +897,176 @@ namespace Backrooms.Unlisted.Multiplayer
                 _director.primaryEntity.ApplyNetworkReplicaPose(entActive, entPos, entYaw, entSpd, entChasing, dtCli);
 
                 if (_clientStingerCooldown > 0f) _clientStingerCooldown -= dtCli;
-                if (entActive && !IsLocalPlayerDown && _ctrl != null)
+                if (!IsLocalPlayerDown)
                 {
-                    float d = Vector3.Distance(localTf.position, _director.primaryEntity.transform.position);
-                    float distThreat = Mathf.Clamp01(1f - Mathf.InverseLerp(3.0f, 22.0f, d));
-                    float chaseBonus = (entChasing && d < 20f) ? 0.35f : 0f;
-                    float targetThreat = Mathf.Clamp01(distThreat * 0.78f + chaseBonus);
-                    _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, targetThreat, 1f - Mathf.Exp(-3.5f * dtCli));
-                    bool playStinger = entChasing && d <= 16f && _clientStingerCooldown <= 0f;
-                    if (playStinger) _clientStingerCooldown = 10f;
-                    _ctrl.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, playStinger);
-                }
-                else
-                {
-                    _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, 0f, 1f - Mathf.Exp(-4f * dtCli));
-                    _ctrl?.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, false);
+                    if (entActive && _ctrl != null)
+                    {
+                        float d = Vector3.Distance(localTf.position, _director.primaryEntity.transform.position);
+                        float distThreat = Mathf.Clamp01(1f - Mathf.InverseLerp(3.0f, 22.0f, d));
+                        float chaseBonus = (entChasing && d < 20f) ? 0.35f : 0f;
+                        float targetThreat = Mathf.Clamp01(distThreat * 0.78f + chaseBonus);
+                        _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, targetThreat, 1f - Mathf.Exp(-3.5f * dtCli));
+                        bool playStinger = entChasing && d <= 16f && _clientStingerCooldown <= 0f;
+                        if (playStinger) _clientStingerCooldown = 10f;
+                        _ctrl.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, playStinger);
+                    }
+                    else
+                    {
+                        _clientThreatSmoothed = Mathf.Lerp(_clientThreatSmoothed, 0f, 1f - Mathf.Exp(-4f * dtCli));
+                        _ctrl?.ApplyLocalMpThreatFeedback(_clientThreatSmoothed, false);
+                    }
                 }
             }
+        }
+
+        private void UpdateSpectatorMode(float dt)
+        {
+            if (!IsCoopMatchActive || !IsLocalPlayerDown || !MatchStateReady || NetworkManager.Singleton == null)
+                return;
+
+            _spectateRosterScratch.Clear();
+            ulong localCid = NetworkManager.Singleton.LocalClientId;
+            for (int i = 0; i < _activeMatchState.Roster.Count; i++)
+            {
+                PlayerRosterEntry e = _activeMatchState.Roster[i];
+                NetworkedHazmatRig rig = FindRigByClientId(e.ClientId);
+                bool hasRig = rig != null && (rig.IsOwner || rig.NetPosition.Value.sqrMagnitude >= 0.01f);
+                _spectateRosterScratch.Add(new SpectatorCandidate
+                {
+                    ClientId = e.ClientId,
+                    SlotIndex = e.SlotIndex,
+                    IsAlive = e.IsAlive,
+                    IsEscaped = e.IsEscaped,
+                    HasActiveRig = hasRig
+                });
+            }
+
+            int count = SpectatorSelector.BuildOrderedSpectatableSlots(_spectateRosterScratch, localCid, _spectatableSlots);
+            if (count == 0)
+            {
+                if (_spectatedRig != null)
+                {
+                    _spectatedRig.SetSpectatorSelfCulled(false);
+                    _spectatedRig = null;
+                }
+                _spectatedClientId = 0;
+                _spectatedSlot = 0;
+                _spectatedIndex = -1;
+                _spectatorThreatSmoothed = Mathf.Lerp(_spectatorThreatSmoothed, 0f, 1f - Mathf.Exp(-4f * Mathf.Max(0.001f, dt)));
+                _ctrl?.ApplySpectatorThreatFeedback(_spectatorThreatSmoothed);
+                return;
+            }
+
+            int idx = SpectatorSelector.ResolveCurrentIndex(_spectatableSlots, _spectatedClientId);
+            SpectatorCandidate target = _spectatableSlots[idx];
+            if (target.ClientId != _spectatedClientId || _spectatedRig == null)
+            {
+                if (_spectatedClientId != 0 && target.ClientId != _spectatedClientId)
+                    _ctrl?.TriggerSpectatorSwitchGlitch();
+
+                if (_spectatedRig != null)
+                    _spectatedRig.SetSpectatorSelfCulled(false);
+
+                _spectatedClientId = target.ClientId;
+                _spectatedSlot = target.SlotIndex;
+                _spectatedIndex = idx;
+                _spectatedRig = FindRigByClientId(_spectatedClientId);
+                if (_spectatedRig != null)
+                    _spectatedRig.SetSpectatorSelfCulled(true);
+            }
+            else
+            {
+                _spectatedIndex = idx;
+                _spectatedSlot = target.SlotIndex;
+            }
+
+            if (_spectatedRig == null) return;
+
+            float eyeY = _spectatedRig.NetCrouching.Value ? 0.46f : 0.86f;
+            Quaternion lookRot = Quaternion.Euler(
+                Mathf.DeltaAngle(0f, _spectatedRig.NetPitch.Value),
+                _spectatedRig.transform.eulerAngles.y,
+                0f);
+            Vector3 eyePos = _spectatedRig.transform.position + new Vector3(0f, eyeY, 0f) + lookRot * new Vector3(0.05f, 0.04f, 0.14f);
+            _ctrl?.ApplySpectatorPose(eyePos, lookRot);
+
+            float targetThreat = 0f;
+            bool isHost = sessionManager != null && sessionManager.IsHost;
+            if (_director != null && _director.primaryEntity != null)
+            {
+                bool entActive = isHost
+                    ? _director.primaryEntity.gameObject.activeInHierarchy
+                    : _activeMatchState.EntityActive.Value;
+                if (entActive)
+                {
+                    Vector3 entPos = isHost ? _director.primaryEntity.transform.position : _activeMatchState.EntityPosition.Value;
+                    bool entChasing = isHost ? _director.primaryEntity.IsChasingVisible : _activeMatchState.EntityChasing.Value;
+                    float d = Vector3.Distance(_spectatedRig.transform.position, entPos);
+                    float distThreat = Mathf.Clamp01(1f - Mathf.InverseLerp(3.0f, 22.0f, d));
+                    float chaseBonus = (entChasing && d < 20f) ? 0.35f : 0f;
+                    targetThreat = Mathf.Clamp01(distThreat * 0.78f + chaseBonus);
+                }
+            }
+            float clampedDt = Mathf.Max(0.001f, dt);
+            _spectatorThreatSmoothed = Mathf.Lerp(_spectatorThreatSmoothed, targetThreat, 1f - Mathf.Exp(-3.5f * clampedDt));
+            _ctrl?.ApplySpectatorThreatFeedback(_spectatorThreatSmoothed);
+        }
+
+        private void StepSpectatorTarget(int delta)
+        {
+            if (!IsCoopMatchActive || !IsLocalPlayerDown || _spectatableSlots.Count <= 1)
+                return;
+
+            int nextIdx = SpectatorSelector.StepIndex(_spectatedIndex, _spectatableSlots.Count, delta);
+            if (nextIdx < 0 || nextIdx >= _spectatableSlots.Count || nextIdx == _spectatedIndex)
+                return;
+
+            if (_spectatedRig != null)
+                _spectatedRig.SetSpectatorSelfCulled(false);
+
+            SpectatorCandidate next = _spectatableSlots[nextIdx];
+            _spectatedIndex = nextIdx;
+            _spectatedClientId = next.ClientId;
+            _spectatedSlot = next.SlotIndex;
+            _spectatedRig = FindRigByClientId(_spectatedClientId);
+            if (_spectatedRig != null)
+                _spectatedRig.SetSpectatorSelfCulled(true);
+
+            _ctrl?.TriggerSpectatorSwitchGlitch();
+        }
+
+        private void ResetSpectatorState()
+        {
+            _spectatedClientId = 0;
+            _spectatedSlot = 0;
+            _spectatedIndex = -1;
+            _spectatorThreatSmoothed = 0f;
+            _spectatedRig = null;
+            _spectatableSlots.Clear();
+            _spectateRosterScratch.Clear();
+
+            for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
+            {
+                NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
+                if (rig != null) rig.SetSpectatorSelfCulled(false);
+            }
+
+            if (_spectatorModeEntered)
+            {
+                _spectatorModeEntered = false;
+                _ctrl?.ExitSpectatorMode();
+            }
+        }
+
+        private static NetworkedHazmatRig FindRigByClientId(ulong clientId)
+        {
+            for (int i = 0; i < NetworkedHazmatRig.ActivePlayers.Count; i++)
+            {
+                NetworkedHazmatRig rig = NetworkedHazmatRig.ActivePlayers[i];
+                if (rig != null && rig.OwnerClientId == clientId)
+                    return rig;
+            }
+            return null;
         }
 
         private void PushEntitySnapshotToNetwork(bool force)

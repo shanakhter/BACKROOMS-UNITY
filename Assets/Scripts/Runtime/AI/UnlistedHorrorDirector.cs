@@ -49,6 +49,7 @@ namespace Backrooms.Runtime.AI
         public bool IsCoopMatch { get; set; }
 
         public event Action OnPlayerCaught;
+        public event Action OnEntityRecoiled;
 
         private float _phaseTimer;
         private NavMeshPath _pathCache;
@@ -61,6 +62,7 @@ namespace Backrooms.Runtime.AI
             if (primaryEntity != null)
             {
                 primaryEntity.OnPlayerCaught += HandleEntityCaughtPlayer;
+                primaryEntity.OnEntityRecoiled += HandleEntityRecoiled;
                 primaryEntity.gameObject.SetActive(false);
             }
         }
@@ -68,7 +70,10 @@ namespace Backrooms.Runtime.AI
         private void OnDestroy()
         {
             if (primaryEntity != null)
+            {
                 primaryEntity.OnPlayerCaught -= HandleEntityCaughtPlayer;
+                primaryEntity.OnEntityRecoiled -= HandleEntityRecoiled;
+            }
         }
 
         private void HandleEntityCaughtPlayer()
@@ -76,6 +81,12 @@ namespace Backrooms.Runtime.AI
             // Double safety belt: NEVER kill Host locally during co-op match!
             if (IsActiveMode && !IsCoopMatch)
                 OnPlayerCaught?.Invoke();
+        }
+
+        private void HandleEntityRecoiled()
+        {
+            if (IsActiveMode)
+                OnEntityRecoiled?.Invoke();
         }
 
         public void ConfigureForMode(bool enableMonster, bool blackoutAggro, Transform player, Camera cam)
@@ -120,6 +131,8 @@ namespace Backrooms.Runtime.AI
         public void ReportPlayerNoise(Vector3 worldPos, float loudnessMeters)
         {
             if (!IsActiveMode || primaryEntity == null || !primaryEntity.gameObject.activeInHierarchy)
+                return;
+            if (float.IsNaN(loudnessMeters) || float.IsInfinity(loudnessMeters) || loudnessMeters <= 0.5f)
                 return;
             primaryEntity.NotifySoundHeard(worldPos, loudnessMeters);
         }

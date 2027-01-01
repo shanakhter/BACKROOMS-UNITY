@@ -86,6 +86,7 @@ namespace Backrooms.Unlisted.Multiplayer
         private float _idleAltClock;
         private float _idleAltVal;
 
+        private bool _spectatorSelfCulled;
         private Quaternion _headRestRot = Quaternion.identity;
         private Quaternion _legLRestRot = Quaternion.identity;
         private Quaternion _legRRestRot = Quaternion.identity;
@@ -111,6 +112,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public override void OnNetworkSpawn()
         {
+            _spectatorSelfCulled = false;
             if (!ActivePlayers.Contains(this)) ActivePlayers.Add(this);
             NetSlotIndex.OnValueChanged += HandleSlotChanged;
             ApplyDiegeticSlotPatch(NetSlotIndex.Value);
@@ -202,6 +204,13 @@ namespace Backrooms.Unlisted.Multiplayer
             vestPatchRenderer.SetPropertyBlock(_mpb);
         }
 
+        public void SetSpectatorSelfCulled(bool culled)
+        {
+            if (IsOwner) return;
+            _spectatorSelfCulled = culled;
+            SetLocalMeshVisibility(!culled);
+        }
+
         private void SetLocalMeshVisibility(bool show)
         {
             if (bodyRenderers != null)
@@ -216,7 +225,7 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             if (IsOwner)
             {
-                if (_localPlayerSource != null)
+                if (_localPlayerSource != null && !CheckIsDeadInRoster())
                 {
                     transform.position = _localPlayerSource.position;
                     transform.rotation = Quaternion.Euler(0f, _localPlayerSource.eulerAngles.y, 0f);

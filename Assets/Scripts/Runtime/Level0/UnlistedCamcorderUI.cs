@@ -108,6 +108,7 @@ namespace Backrooms.Runtime.Level0
         public int BestDepth = 1;
         public bool ShowExitPrompt;
         public int BlackoutWaveIndex; // 1..5
+        public bool SuppressGameplayControlsForSpectator { get; set; }
 
         // Stop screen state
         private bool _stopRecovered;
@@ -287,6 +288,7 @@ namespace Backrooms.Runtime.Level0
         public void ReturnToMainMenu()
         {
             Mode = UiMode.MainMenu;
+            SuppressGameplayControlsForSpectator = false;
             _moveFingerId = -1;
             _lookFingerId = -1;
             _crouchActive = false;
@@ -299,6 +301,7 @@ namespace Backrooms.Runtime.Level0
         public bool IsPointOverHud(Vector2 guiPos)
         {
             if (Mode != UiMode.Playing) return true;
+            if (SuppressGameplayControlsForSpectator) return false;
             if (_pauseBtnRect.Contains(guiPos)) return true;
             if (_torchBtnRect.Contains(guiPos) || _crouchBtnRect.Contains(guiPos) || _sprintBtnRect.Contains(guiPos)) return true;
             if (ShowExitPrompt && _exitUseBtnRect.Contains(guiPos)) return true;
@@ -319,10 +322,13 @@ namespace Backrooms.Runtime.Level0
         {
             RefreshLayoutMetrics();
 
-            if (Mode != UiMode.Playing)
+            if (Mode != UiMode.Playing || SuppressGameplayControlsForSpectator)
             {
                 _moveFingerId = -1;
                 _lookFingerId = -1;
+                _crouchActive = false;
+                _sprintActive = false;
+                _pendingTorch = false;
                 return default;
             }
 
@@ -832,6 +838,9 @@ namespace Backrooms.Runtime.Level0
                 GUI.DrawTexture(new Rect(_safeLeft - 2f * _uiScale, _safeTop + 3f * _uiScale, 24f * _uiScale, 24f * _uiScale), skin.RecDot);
             DrawShadowedLabel(new Rect(_safeLeft + 26f * _uiScale, _safeTop, 260f * _uiScale, 28f * _uiScale), _cachedRecStr, _hudTextStyle, ColPhosphor);
             DrawShadowedLabel(new Rect(_safeLeft, _safeTop + 28f * _uiScale, 220f * _uiScale, 24f * _uiScale), _cachedModeStamp, _subHeaderStyle, ColPhosphor);
+
+            if (SuppressGameplayControlsForSpectator)
+                return;
 
             // Top-right: crisp 3-bar Battery sprite + Pause || icon button
             Texture2D battTex = _texBatt3;

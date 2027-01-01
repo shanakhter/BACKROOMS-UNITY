@@ -83,6 +83,7 @@ namespace Backrooms.Editor
             GameObject genGo = new GameObject("A24WorldGenerator");
             A24WorldGenerator gen = genGo.AddComponent<A24WorldGenerator>();
             gen.liminalWorldShader = Shader.Find("Unlisted/LiminalWorldMap");
+            gen.dustMotesShader = Shader.Find("Unlisted/DustMotes");
             gen.wallMat = a24Mats.WallMat;
             gen.carpetMat = a24Mats.CarpetMat;
             gen.roofMat = a24Mats.RoofMat;
@@ -1308,6 +1309,7 @@ namespace Backrooms.Editor
             string[] shaderNames =
             {
                 "Unlisted/LiminalWorldMap",
+                "Unlisted/DustMotes",
                 "Universal Render Pipeline/Simple Lit",
                 "Universal Render Pipeline/Lit",
                 "Universal Render Pipeline/Unlit",
