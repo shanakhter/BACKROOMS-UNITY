@@ -27,6 +27,16 @@ namespace Backrooms.Unlisted.Multiplayer
         };
 
         private static readonly int IdBaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int AnimVelX = Animator.StringToHash("VelX");
+        private static readonly int AnimVelZ = Animator.StringToHash("VelZ");
+        private static readonly int AnimSpeed = Animator.StringToHash("Speed");
+        private static readonly int AnimCrouch = Animator.StringToHash("Crouching");
+        private static readonly int AnimTurnRate = Animator.StringToHash("TurnRate");
+        private static readonly int AnimLookYaw = Animator.StringToHash("LookYaw");
+        private static readonly int AnimLookPitch = Animator.StringToHash("LookPitch");
+        private static readonly int AnimIsDead = Animator.StringToHash("IsDead");
+        private static readonly int AnimDeathVar = Animator.StringToHash("DeathVariant");
+        private static readonly int AnimIdleAlt = Animator.StringToHash("IdleAlt");
 
         public NetworkVariable<Vector3> NetPosition = new NetworkVariable<Vector3>(Vector3.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
         public NetworkVariable<float> NetYaw = new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Owner);
@@ -47,6 +57,8 @@ namespace Backrooms.Unlisted.Multiplayer
         public Transform legRPivot;
         public Transform armLPivot;
         public Transform armRPivot;
+        public Animator[] animators;
+        public bool useBakedAnimator;
 
         private MaterialPropertyBlock _mpb;
         private Transform _localPlayerSource;
@@ -62,6 +74,17 @@ namespace Backrooms.Unlisted.Multiplayer
         private float _lastSentSpeed;
         private bool _lastSentCrouch;
         private bool _hasSentInitial;
+
+        // Zero-GC smooth MoCap velocity & look trackers
+        private Vector3 _prevInterpPos;
+        private float _prevInterpYaw;
+        private bool _hasInterpSample;
+        private float _smoothVelX;
+        private float _smoothVelZ;
+        private float _smoothTurn;
+        private float _smoothPitchNorm;
+        private float _idleAltClock;
+        private float _idleAltVal;
 
         private Quaternion _headRestRot = Quaternion.identity;
         private Quaternion _legLRestRot = Quaternion.identity;
@@ -95,12 +118,22 @@ namespace Backrooms.Unlisted.Multiplayer
             if (IsOwner)
             {
                 SetLocalMeshVisibility(false);
+                if (animators != null)
+                {
+                    for (int i = 0; i < animators.Length; i++)
+                        if (animators[i] != null) animators[i].enabled = false;
+                }
                 if (remoteTorchLight != null) remoteTorchLight.enabled = false;
                 if (remoteBeamCone != null) remoteBeamCone.SetActive(false);
             }
             else
             {
                 SetLocalMeshVisibility(true);
+                if (animators != null)
+                {
+                    for (int i = 0; i < animators.Length; i++)
+                        if (animators[i] != null) animators[i].enabled = true;
+                }
             }
         }
 
@@ -192,35 +225,107 @@ namespace Backrooms.Unlisted.Multiplayer
             }
 
             // Smooth interpolation for remote teammates (zero GC allocations)
-            float t = 1f - Mathf.Exp(-14f * Time.deltaTime);
-            transform.position = Vector3.Lerp(transform.position, NetPosition.Value, t);
-            transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, NetYaw.Value, 0f), t);
+            float dt = Mathf.Max(0.0001f, Time.deltaTime);
+            float t = 1f - Mathf.Exp(-14f * dt);
+            Vector3 nextPos = Vector3.Lerp(transform.position, NetPosition.Value, t);
+            float nextYaw = Mathf.LerpAngle(transform.eulerAngles.y, NetYaw.Value, t);
+            transform.position = nextPos;
+            transform.rotation = Quaternion.Euler(0f, nextYaw, 0f);
 
             float pitch = NetPitch.Value;
-            if (headPivot != null)
-                headPivot.localRotation = Quaternion.Lerp(headPivot.localRotation, _headRestRot * Quaternion.Euler(pitch * 0.55f, 0f, 0f), t);
+            float signedPitch = Mathf.DeltaAngle(0f, pitch);
             if (torchPivot != null)
                 torchPivot.localRotation = Quaternion.Lerp(torchPivot.localRotation, Quaternion.Euler(pitch, 0f, 0f), t);
 
-            // Additive walk stride preserving real rigged Blender bone rest poses!
-            float spd = NetMoveSpeed.Value;
-            float ratio = Mathf.Clamp01(spd / 4.2f);
-            _animPhase += Time.deltaTime * (ratio > 0.05f ? 3.5f + ratio * 6.5f : 0.4f);
-            float amp = ratio * 24f;
-            if (legLPivot != null && legRPivot != null)
+            bool hasBaked = useBakedAnimator && animators != null && animators.Length > 0;
+            if (hasBaked)
             {
-                legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * amp, 0f, 0f);
-                legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * amp, 0f, 0f);
+                if (!_hasInterpSample)
+                {
+                    _hasInterpSample = true;
+                    _prevInterpPos = nextPos;
+                    _prevInterpYaw = nextYaw;
+                }
+
+                Vector3 worldDelta = nextPos - _prevInterpPos;
+                worldDelta.y = 0f;
+                Vector3 instVel = worldDelta / dt;
+                if (instVel.sqrMagnitude > 144f) instVel = Vector3.zero; // Ignore teleport snaps
+                Vector3 localVel = transform.InverseTransformDirection(instVel);
+                float yawRate = Mathf.Clamp(Mathf.DeltaAngle(_prevInterpYaw, nextYaw) / (dt * 120f), -1f, 1f);
+                _prevInterpPos = nextPos;
+                _prevInterpYaw = nextYaw;
+
+                float animLerp = 1f - Mathf.Exp(-10f * dt);
+                _smoothVelX = Mathf.Lerp(_smoothVelX, Mathf.Clamp(localVel.x, -4.8f, 4.8f), animLerp);
+                _smoothVelZ = Mathf.Lerp(_smoothVelZ, Mathf.Clamp(localVel.z, -4.8f, 4.8f), animLerp);
+                _smoothTurn = Mathf.Lerp(_smoothTurn, yawRate, animLerp);
+                // Unity X pitch: negative = looking UP, positive = looking DOWN
+                _smoothPitchNorm = Mathf.Lerp(_smoothPitchNorm, Mathf.Clamp(-signedPitch / 75f, -1f, 1f), animLerp);
+
+                float netSpd = NetMoveSpeed.Value;
+                float planarSpd = Mathf.Max(new Vector2(_smoothVelX, _smoothVelZ).magnitude, netSpd * 0.4f);
+                bool crouching = NetCrouching.Value;
+
+                if (planarSpd < 0.12f)
+                {
+                    _idleAltClock += dt;
+                    if (_idleAltClock >= 7.5f)
+                    {
+                        _idleAltClock = 0f;
+                        _idleAltVal = _idleAltVal > 0.5f ? 0f : 1f;
+                    }
+                }
+                else
+                {
+                    _idleAltClock = 0f;
+                    _idleAltVal = 0f;
+                }
+
+                bool isDead = CheckIsDeadInRoster();
+                int deathVar = (int)(OwnerClientId % 4UL);
+                for (int i = 0; i < animators.Length; i++)
+                {
+                    Animator a = animators[i];
+                    if (a == null || !a.isActiveAndEnabled) continue;
+                    a.SetFloat(AnimVelX, _smoothVelX);
+                    a.SetFloat(AnimVelZ, _smoothVelZ);
+                    a.SetFloat(AnimSpeed, planarSpd);
+                    a.SetBool(AnimCrouch, crouching);
+                    a.SetFloat(AnimTurnRate, _smoothTurn);
+                    a.SetFloat(AnimLookYaw, _smoothTurn * 0.65f);
+                    a.SetFloat(AnimLookPitch, _smoothPitchNorm);
+                    a.SetFloat(AnimIdleAlt, _idleAltVal);
+                    a.SetBool(AnimIsDead, isDead);
+                    a.SetInteger(AnimDeathVar, deathVar);
+                    if (a.layerCount > 1) a.SetLayerWeight(1, isDead ? 0f : 0.72f);
+                }
             }
-            if (armLPivot != null && armRPivot != null)
+            else
             {
-                float armAmp = ratio * 16f;
-                armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
-                armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
+                if (headPivot != null)
+                    headPivot.localRotation = Quaternion.Lerp(headPivot.localRotation, _headRestRot * Quaternion.Euler(pitch * 0.55f, 0f, 0f), t);
+
+                // Additive walk stride fallback preserving real rigged Blender bone rest poses!
+                float spd = NetMoveSpeed.Value;
+                float ratio = Mathf.Clamp01(spd / 4.2f);
+                _animPhase += dt * (ratio > 0.05f ? 3.5f + ratio * 6.5f : 0.4f);
+                float amp = ratio * 24f;
+                if (legLPivot != null && legRPivot != null)
+                {
+                    legLPivot.localRotation = _legLRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * amp, 0f, 0f);
+                    legRPivot.localRotation = _legRRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * amp, 0f, 0f);
+                }
+                if (armLPivot != null && armRPivot != null)
+                {
+                    float armAmp = ratio * 16f;
+                    armLPivot.localRotation = _armLRestRot * Quaternion.Euler(-Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
+                    armRPivot.localRotation = _armRRestRot * Quaternion.Euler(Mathf.Sin(_animPhase) * armAmp, 0f, 0f);
+                }
             }
 
             // Cull remote teammate flashlight beyond 28m for locked 60 FPS on Adreno 618!
-            bool showTorch = NetFlashlightOn.Value;
+            bool showTorch = NetFlashlightOn.Value && !CheckIsDeadInRoster();
             if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
                 _cachedMainCam = Camera.main;
             if (showTorch && _cachedMainCam != null)
@@ -238,6 +343,18 @@ namespace Backrooms.Unlisted.Multiplayer
             {
                 remoteBeamCone.SetActive(showTorch);
             }
+        }
+
+        private bool CheckIsDeadInRoster()
+        {
+            UnlistedMatchNetworkState ms = UnlistedMatchNetworkState.Instance;
+            if (ms == null || !ms.IsSpawned || ms.Roster == null) return false;
+            for (int i = 0; i < ms.Roster.Count; i++)
+            {
+                if (ms.Roster[i].ClientId == OwnerClientId)
+                    return !ms.Roster[i].IsAlive;
+            }
+            return false;
         }
     }
 }

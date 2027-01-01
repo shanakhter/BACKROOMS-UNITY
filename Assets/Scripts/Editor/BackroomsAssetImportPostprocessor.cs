@@ -18,12 +18,37 @@ namespace Backrooms.Editor
         private const string PlayerModelRoot = "Assets/Resources/Models/Player/Hazmat_NBC_";
         private const string Hi8UiRoot = "Assets/Resources/UI/Hi8/";
         private const string AppIconRoot = "Assets/Art/AppIcon/";
+        private const string MobilityProRoot = "Assets/Art/Animations/MobilityPro/";
 
-        public override uint GetVersion() => 6u;
+        public override uint GetVersion() => 7u;
 
         private void OnPreprocessModel()
         {
             string normPath = assetPath.Replace('\\', '/');
+            if (normPath.StartsWith(MobilityProRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                ModelImporter animImp = (ModelImporter)assetImporter;
+                bool isMasterAvatar = normPath.EndsWith("/SK_Mannequin.fbx", StringComparison.OrdinalIgnoreCase);
+                animImp.animationType = ModelImporterAnimationType.Human;
+                animImp.materialImportMode = ModelImporterMaterialImportMode.None;
+                animImp.importCameras = false;
+                animImp.importLights = false;
+                animImp.importBlendShapes = false;
+                animImp.isReadable = false;
+                animImp.meshCompression = ModelImporterMeshCompression.High;
+                if (isMasterAvatar)
+                {
+                    animImp.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+                    animImp.importAnimation = false;
+                }
+                else
+                {
+                    animImp.importAnimation = true;
+                    animImp.animationCompression = ModelImporterAnimationCompression.Optimal;
+                }
+                return;
+            }
+
             if (!normPath.StartsWith(PlayerModelRoot, StringComparison.OrdinalIgnoreCase))
                 return;
 
@@ -49,7 +74,7 @@ namespace Backrooms.Editor
                 TextureImporter uiImp = (TextureImporter)assetImporter;
                 uiImp.textureType = TextureImporterType.Default;
                 uiImp.sRGBTexture = true;
-                uiImp.alphaIsTransparency = isHi8Ui;
+                uiImp.alphaIsTransparency = isHi8Ui || normPath.EndsWith("_FG.png", StringComparison.OrdinalIgnoreCase);
                 uiImp.wrapMode = TextureWrapMode.Clamp;
                 uiImp.filterMode = FilterMode.Bilinear;
                 uiImp.mipmapEnabled = false;

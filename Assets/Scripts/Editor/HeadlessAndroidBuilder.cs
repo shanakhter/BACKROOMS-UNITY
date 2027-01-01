@@ -285,7 +285,9 @@ namespace Backrooms.Editor
                 Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
                     null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
 
-                GameObject lod0Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod0, visualRoot.transform);
+                GameObject lod0Rig = new GameObject("Hazmat_LOD0_Rig");
+                lod0Rig.transform.SetParent(visualRoot.transform, false);
+                GameObject lod0Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod0, lod0Rig.transform);
                 lod0Inst.name = "Hazmat_NBC_LOD0";
                 Renderer[] lod0Rends = WireHazmatNbcInstance(lod0Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, nbcBootsMat, nbcGlovesMat, body);
 
@@ -299,7 +301,7 @@ namespace Backrooms.Editor
                 Transform headB = FindBoneByContains(lod0Inst.transform, "spine.005") ?? FindBoneByContains(lod0Inst.transform, "head") ?? FindBoneByContains(lod0Inst.transform, "spine.004");
 
                 // Full realistic human height matching 2.00m player capsule (looks natural under 4.65m ceiling!)
-                Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, visualRoot.transform, 2.02f, hipB, chestB, shL, shR, out string orientLog);
+                Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, lod0Rig.transform, 2.02f, hipB, chestB, shL, shR, out string orientLog);
                 rig.headPivot = headB;
                 rig.legLPivot = legL;
                 rig.legRPivot = legR;
@@ -307,15 +309,45 @@ namespace Backrooms.Editor
                 rig.armRPivot = shR;
                 headPivotTf = headB;
 
+                // Phase-5f: Build real Humanoid Avatars + wire all 53 Mobility Pro MoCap clips when present!
+                RuntimeAnimatorController locoCtrl = HazmatAnimatorBuilder.BuildLocomotionController(out int mocapClips);
+                List<Animator> rigAnimators = new List<Animator>(2);
+                Avatar lod0Avatar = locoCtrl != null ? HazmatAnimatorBuilder.BuildHumanoidAvatarForInstance(lod0Rig, $"{HazmatAnimatorBuilder.OutDir}/Hazmat_LOD0_Avatar.asset", out int lod0Mapped) : null;
+                if (locoCtrl != null && lod0Avatar != null && lod0Avatar.isValid && lod0Avatar.isHuman)
+                {
+                    Animator a0 = lod0Rig.AddComponent<Animator>();
+                    a0.avatar = lod0Avatar;
+                    a0.runtimeAnimatorController = locoCtrl;
+                    a0.applyRootMotion = false;
+                    a0.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                    rigAnimators.Add(a0);
+                }
+
                 if (hazmatLod1 != null)
                 {
-                    GameObject lod1Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod1, visualRoot.transform);
+                    GameObject lod1Rig = new GameObject("Hazmat_LOD1_Rig");
+                    lod1Rig.transform.SetParent(visualRoot.transform, false);
+                    GameObject lod1Inst = (GameObject)PrefabUtility.InstantiatePrefab(hazmatLod1, lod1Rig.transform);
                     lod1Inst.name = "Hazmat_NBC_LOD1";
                     Renderer[] lod1Rends = WireHazmatNbcInstance(lod1Inst, visualRoot.transform, nbcSuitMat, nbcMaskMat, nbcGlassMat, nbcBootsMat, nbcGlovesMat, body);
                     // Match exact normalized transform of LOD0 so swap has zero pop/offset!
                     lod1Inst.transform.localPosition = lod0Inst.transform.localPosition;
                     lod1Inst.transform.localRotation = lod0Inst.transform.localRotation;
                     lod1Inst.transform.localScale = lod0Inst.transform.localScale;
+
+                    if (rigAnimators.Count > 0)
+                    {
+                        Avatar lod1Avatar = HazmatAnimatorBuilder.BuildHumanoidAvatarForInstance(lod1Rig, $"{HazmatAnimatorBuilder.OutDir}/Hazmat_LOD1_Avatar.asset", out _);
+                        if (lod1Avatar != null && lod1Avatar.isValid && lod1Avatar.isHuman)
+                        {
+                            Animator a1 = lod1Rig.AddComponent<Animator>();
+                            a1.avatar = lod1Avatar;
+                            a1.runtimeAnimatorController = locoCtrl;
+                            a1.applyRootMotion = false;
+                            a1.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
+                            rigAnimators.Add(a1);
+                        }
+                    }
 
                     LODGroup lg = visualRoot.AddComponent<LODGroup>();
                     lg.SetLODs(new[]
@@ -326,8 +358,10 @@ namespace Backrooms.Editor
                     lg.RecalculateBounds();
                 }
 
+                rig.animators = rigAnimators.ToArray();
+                rig.useBakedAnimator = rigAnimators.Count > 0;
                 usingRealHazmat = true;
-                Debug.Log($"[Phase-5c][Hazmat] Hooked real NBC Hazmat FBX (LOD1={hazmatLod1 != null}) | size={sz} | {orientLog}");
+                Debug.Log($"[Phase-5f][Hazmat] Hooked real NBC Hazmat GLB (LOD1={hazmatLod1 != null}) | size={sz} | mocapClips={mocapClips} animators={rigAnimators.Count} useBaked={rig.useBakedAnimator} | {orientLog}");
             }
             else
             {
@@ -1066,44 +1100,18 @@ namespace Backrooms.Editor
                 Texture2D raw = new Texture2D(2, 2, TextureFormat.RGBA32, false);
                 if (raw.LoadImage(File.ReadAllBytes(iconSrcPath), false))
                 {
-                    // Full bleed 1024x1024 for Legacy & Round icons
+                    // Full-bleed 1024x1024 peeking Hazmat for Legacy, Round & Adaptive Background (matches One UI squircle edge-to-edge!)
                     File.WriteAllBytes(iconPngPath, raw.EncodeToPNG());
+                    File.WriteAllBytes(iconBgPath, raw.EncodeToPNG());
 
-                    // Padded Adaptive Foreground (safe-zone inset keeps peeking Hazmat + distant entity uncropped on One UI!)
+                    // 100% transparent 1024x1024 Adaptive Foreground so Unity NEVER draws its default white cube over the Hazmat face!
                     int S = 1024;
-                    Texture2D bg = new Texture2D(S, S, TextureFormat.RGBA32, false);
-                    Color32 darkWall = new Color32(14, 13, 9, 255);
-                    Color32[] bgPx = new Color32[S * S];
-                    for (int i = 0; i < bgPx.Length; i++) bgPx[i] = darkWall;
-                    bg.SetPixels32(bgPx);
-                    bg.Apply();
-                    File.WriteAllBytes(iconBgPath, bg.EncodeToPNG());
-
-                    int inset = 136; // Keeps full face/hand/hallway crisp inside Android Adaptive mask
-                    int inner = S - inset * 2;
                     Texture2D fg = new Texture2D(S, S, TextureFormat.RGBA32, false);
-                    Color32[] fgPx = new Color32[S * S];
-                    for (int y = 0; y < S; y++)
-                    {
-                        for (int x = 0; x < S; x++)
-                        {
-                            if (x >= inset && x < inset + inner && y >= inset && y < inset + inner)
-                            {
-                                float u = (x - inset + 0.5f) / inner;
-                                float v = (y - inset + 0.5f) / inner;
-                                fgPx[y * S + x] = raw.GetPixelBilinear(u, v);
-                            }
-                            else
-                            {
-                                fgPx[y * S + x] = new Color32(0, 0, 0, 0);
-                            }
-                        }
-                    }
-                    fg.SetPixels32(fgPx);
+                    Color32[] clearPx = new Color32[S * S];
+                    fg.SetPixels32(clearPx);
                     fg.Apply();
                     File.WriteAllBytes(iconFgPath, fg.EncodeToPNG());
 
-                    UnityEngine.Object.DestroyImmediate(bg);
                     UnityEngine.Object.DestroyImmediate(fg);
                     AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -1120,32 +1128,44 @@ namespace Backrooms.Editor
 
                         try
                         {
-                            // Zero UnityEditor.Android asmdef dependency: discover Round & Adaptive kinds dynamically via core UnityEditor API!
+                            // Zero UnityEditor.Android asmdef dependency: detect Adaptive via maxLayerCount >= 2 (never fragile ToString matching!)
                             PlatformIconKind[] kinds = PlayerSettings.GetSupportedIconKinds(NamedBuildTarget.Android);
                             for (int ki = 0; ki < kinds.Length; ki++)
                             {
                                 PlatformIconKind k = kinds[ki];
                                 string kn = k.ToString();
                                 PlatformIcon[] slots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, k);
-                                if (kn.IndexOf("Adaptive", StringComparison.OrdinalIgnoreCase) >= 0)
+                                if (slots == null || slots.Length == 0) continue;
+                                int maxL = slots[0].maxLayerCount;
+                                if (maxL >= 2 || kn.IndexOf("Adaptive", StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
                                     for (int i = 0; i < slots.Length; i++)
-                                        slots[i].SetTextures(new[] { bgAsset ?? iconAsset, fgAsset ?? iconAsset });
+                                    {
+                                        int layers = Math.Max(2, slots[i].maxLayerCount);
+                                        Texture2D[] texArr = new Texture2D[layers];
+                                        texArr[0] = bgAsset ?? iconAsset; // Full-bleed peeking Hazmat background
+                                        texArr[1] = fgAsset;              // Pure transparent foreground -> kills white Unity cube!
+                                        for (int li = 2; li < layers; li++) texArr[li] = fgAsset;
+                                        slots[i].SetTextures(texArr);
+                                    }
                                     PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, k, slots);
+                                    Debug.Log($"[Phase-5f][Icon] Set Adaptive kind='{kn}' slots={slots.Length} layers={maxL} (full-bleed BG + transparent FG).");
                                 }
-                                else if (kn.IndexOf("Round", StringComparison.OrdinalIgnoreCase) >= 0)
+                                else
                                 {
                                     for (int i = 0; i < slots.Length; i++)
                                         slots[i].SetTexture(iconAsset);
                                     PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, k, slots);
+                                    Debug.Log($"[Phase-5f][Icon] Set single-layer kind='{kn}' slots={slots.Length} layers={maxL}.");
                                 }
                             }
+                            AssetDatabase.SaveAssets();
                         }
                         catch (Exception ex)
                         {
-                            Debug.LogWarning($"[Phase-5e][Icon] Adaptive/Round icon note: {ex.Message}");
+                            Debug.LogWarning($"[Phase-5f][Icon] Adaptive/Round icon note: {ex.Message}");
                         }
-                        Debug.Log("[Phase-5e][Icon] Assigned official 1024x1024 A24 NBC Hazmat launcher icon (Legacy + Round + Adaptive).");
+                        Debug.Log("[Phase-5f][Icon] Assigned official 1024x1024 A24 NBC Hazmat launcher icon (Legacy + Round + Adaptive, zero Unity logo).");
                     }
                 }
                 UnityEngine.Object.DestroyImmediate(raw);
