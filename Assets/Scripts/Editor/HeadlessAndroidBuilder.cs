@@ -277,13 +277,18 @@ namespace Backrooms.Editor
                     "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
                     new Color(0.92f, 0.92f, 0.92f, 1f), 0.22f, 0.85f);
-                // See-through dark smoked-gray glass visor (URP/Unlit Transparent -> ZERO white glare, full black gas mask visible inside!)
+                // See-through dark smoked-gray glass visor (sleek dark polycarbonate, full black gas mask clearly visible inside!)
                 Material nbcGlassMat = BuildHazmatSmokedGlassMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", unlit,
-                    new Color(0.03f, 0.035f, 0.04f, 0.42f));
+                    new Color(0.03f, 0.035f, 0.045f, 0.46f));
                 Material nbcBootsMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", worldSh,
                     null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
                 Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
                     null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
+                // Phase-6b fix: Double-sided Cull Off strictly on Hazmat suit & gas mask so inside of hood is NEVER see-through!
+                nbcSuitMat.SetFloat("_Cull", 0f);
+                SaveMat(nbcSuitMat, $"{A24MatsDir}/M_Hazmat_NBC_Suit.mat");
+                nbcMaskMat.SetFloat("_Cull", 0f);
+                SaveMat(nbcMaskMat, $"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat");
 
                 GameObject lod0Rig = new GameObject("Hazmat_LOD0_Rig");
                 lod0Rig.transform.SetParent(visualRoot.transform, false);
@@ -302,6 +307,25 @@ namespace Backrooms.Editor
 
                 // Full realistic human height matching 2.00m player capsule (looks natural under 4.65m ceiling!)
                 Vector3 sz = AlignAndNormalizeModelUpright(lod0Inst, lod0Rig.transform, 2.02f, hipB, chestB, shL, shR, out string orientLog);
+                // Phase-6b fix: Dark matte inner balaclava/head-neck core behind the gas mask so looking through
+                // the visor NEVER shows the yellow hallway wall or empty hollow throat inside the hood!
+                if (headB != null)
+                {
+                    Material linerMat = MakeUnlitMat($"{A24MatsDir}/M_Hazmat_InnerLiner.mat", unlit, new Color(0.035f, 0.035f, 0.032f, 1f));
+                    GameObject headLiner = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                    headLiner.name = "InnerBalaclavaLiner";
+                    UnityEngine.Object.DestroyImmediate(headLiner.GetComponent<Collider>());
+                    headLiner.transform.SetParent(headB, false);
+                    float invS = 1f / Mathf.Max(0.001f, headB.lossyScale.x);
+                    headLiner.transform.localPosition = headB.InverseTransformVector(visualRoot.transform.TransformVector(new Vector3(0f, 0.01f, -0.05f)));
+                    headLiner.transform.localRotation = Quaternion.Inverse(headB.rotation) * visualRoot.transform.rotation;
+                    headLiner.transform.localScale = new Vector3(0.18f, 0.17f, 0.17f) * invS;
+                    Renderer lr = headLiner.GetComponent<Renderer>();
+                    lr.sharedMaterial = linerMat;
+                    lr.shadowCastingMode = ShadowCastingMode.Off;
+                    lr.receiveShadows = false;
+                    body.Add(lr);
+                }
                 rig.headPivot = headB;
                 rig.legLPivot = legL;
                 rig.legRPivot = legR;

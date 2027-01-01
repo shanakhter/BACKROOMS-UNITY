@@ -49,6 +49,7 @@ namespace Backrooms.Runtime.Level0
         public Camera LocalCamera => _cam;
         public bool LocalTorchIsOn => _torch != null && _torch.IsOn;
         public bool LocalIsCrouching => _isCrouching;
+        public float LocalVoiceVolume => _ui != null ? _ui.VoiceVolume : 1.0f;
         public float LocalMoveSpeed => _controller != null ? new Vector2(_controller.velocity.x, _controller.velocity.z).magnitude : 0f;
         public bool IsInPlayingUi => _ui != null && _ui.Mode == UnlistedCamcorderUI.UiMode.Playing;
 
@@ -678,6 +679,8 @@ namespace Backrooms.Runtime.Level0
             float rawUnscaledDt = Time.unscaledDeltaTime;
             _ui?.Tick(rawUnscaledDt);
             _hud?.HandleDevTouchOnly(rawUnscaledDt);
+            if (_updater != null && _ui != null)
+                _ui.UpdateStatusInline = _updater.StatusHint;
 
             if (_ui == null || _ui.Mode != UnlistedCamcorderUI.UiMode.Playing)
             {

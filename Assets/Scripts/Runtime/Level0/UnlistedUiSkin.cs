@@ -64,7 +64,7 @@ namespace Backrooms.Runtime.Level0
             GlassCard = MakeRoundedTex(64, 18f, new Color(0.075f, 0.072f, 0.060f, 0.70f), new Color(0.39f, 0.37f, 0.33f, 0.85f), 1.6f, false);
             GlassCardAmber = MakeRoundedTex(64, 14f, new Color(0.070f, 0.066f, 0.055f, 0.80f), new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.90f), 1.8f, false);
             DarkCard = MakeRoundedTex(48, 10f, new Color(0.16f, 0.15f, 0.13f, 0.62f), new Color(0.45f, 0.43f, 0.39f, 0.65f), 1.5f, false);
-            AmberCard = MakeRoundedTex(48, 10f, new Color(0.36f, 0.27f, 0.10f, 0.30f), new Color(ColAmberBright.r, ColAmberBright.g, ColAmberBright.b, 0.95f), 2.0f, false);
+            AmberCard = MakeRoundedTex(48, 10f, new Color(0.46f, 0.33f, 0.10f, 0.44f), new Color(ColAmberBright.r, ColAmberBright.g, ColAmberBright.b, 0.98f), 2.2f, false);
             DashedSlot = MakeRoundedTex(64, 10f, new Color(0.09f, 0.085f, 0.072f, 0.28f), new Color(0.40f, 0.38f, 0.34f, 0.85f), 1.8f, true);
             BtnDark = MakeRoundedTex(40, 8f, new Color(0.15f, 0.14f, 0.12f, 0.68f), new Color(0.48f, 0.46f, 0.41f, 0.75f), 1.5f, false);
             BtnAmberOutline = MakeRoundedTex(40, 8f, new Color(0.30f, 0.22f, 0.08f, 0.28f), new Color(ColAmberBright.r, ColAmberBright.g, ColAmberBright.b, 0.95f), 1.8f, false);
@@ -91,6 +91,26 @@ namespace Backrooms.Runtime.Level0
             BtnAmberSolidStyle = Make9SliceBox(BtnAmberSolid, 12, ColOffBlack);
             PillDarkStyle = Make9SliceBox(PillDark, 17, ColDimWhite);
             PillAmberStyle = Make9SliceBox(PillAmber, 17, ColAmberBright);
+        }
+
+        private float _lastAppliedScale = -1f;
+
+        /// <summary>
+        /// Phase-6b fix: Scales ALL 9-slice button/pill/slot GUIStyle fonts proportionally so mobile
+        /// 2400x1080 text is razor-crisp and never stuck at Unity's default 12px!
+        /// </summary>
+        public void ApplyScale(float sc)
+        {
+            if (Mathf.Abs(sc - _lastAppliedScale) < 0.01f) return;
+            _lastAppliedScale = sc;
+            BoxDarkCard.fontSize = Mathf.RoundToInt(20f * sc);
+            BoxAmberCard.fontSize = Mathf.RoundToInt(20f * sc);
+            BoxDashedSlot.fontSize = Mathf.RoundToInt(18f * sc);
+            BtnDarkStyle.fontSize = Mathf.RoundToInt(18f * sc);
+            BtnAmberOutlineStyle.fontSize = Mathf.RoundToInt(19f * sc);
+            BtnAmberSolidStyle.fontSize = Mathf.RoundToInt(19f * sc);
+            PillDarkStyle.fontSize = Mathf.RoundToInt(16f * sc);
+            PillAmberStyle.fontSize = Mathf.RoundToInt(16f * sc);
         }
 
         public static void RequestFrost(Rect guiRect, float cornerPx, float darkTintAlpha, float blurStrength)

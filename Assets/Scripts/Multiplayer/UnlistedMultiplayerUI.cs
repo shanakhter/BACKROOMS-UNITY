@@ -93,10 +93,13 @@ namespace Backrooms.Unlisted.Multiplayer
 
             if (localPlayerDown)
             {
-                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texStopBlue);
-                DrawShadowed(new Rect(safeL, safeT + 60f * sc, 720f * sc, 50f * sc), "SIGNAL LOST — MISSING", _titleStyle, ColRecRed);
-                DrawShadowed(new Rect(safeL, safeT + 116f * sc, 720f * sc, 34f * sc), "WAITING FOR SQUAD TO ESCAPE OR FALL...", _labelStyle, ColPhosphor);
-                if (GUI.Button(new Rect(safeL, safeT + 172f * sc, 220f * sc, 56f * sc), "LEAVE TAPE", _btnStyle))
+                UnlistedUiSkin.ClearFrost();
+                UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+                skin.ApplyScale(sc);
+                skin.DrawStopBlueBackdrop(Screen.width, Screen.height);
+                DrawShadowed(new Rect(safeL, safeT + 90f * sc, 820f * sc, 60f * sc), "SIGNAL LOST — MISSING", _titleStyle, UnlistedUiSkin.ColRecRed);
+                DrawShadowed(new Rect(safeL, safeT + 158f * sc, 820f * sc, 38f * sc), "WAITING FOR SQUAD TO ESCAPE OR FALL...", _labelStyle, ColPhosphor);
+                if (GUI.Button(new Rect(safeL, safeT + 220f * sc, 240f * sc, 56f * sc), "LEAVE TAPE", skin.BtnDarkStyle))
                     OnLeaveLobbyRequested?.Invoke();
                 return;
             }
@@ -239,23 +242,23 @@ namespace Backrooms.Unlisted.Multiplayer
             float innerW = pw - pad * 2f;
             float y = py + 24f * sc;
 
-            DrawShadowed(new Rect(px + pad, y, 480f * sc, 44f * sc), "SQUAD LOBBY (2-6P)", _titleStyle, ColPhosphor);
-            if (GUI.Button(new Rect(px + pw - pad - 296f * sc, y, 296f * sc, 44f * sc), $"ROOM CODE: {code}", skin.BtnAmberOutlineStyle))
+            DrawShadowed(new Rect(px + pad, y, 520f * sc, 48f * sc), "SQUAD LOBBY (2-6P)", _titleStyle, ColPhosphor);
+            if (GUI.Button(new Rect(px + pw - pad - 360f * sc, y, 360f * sc, 50f * sc), $"ROOM CODE: {code}", skin.BtnAmberOutlineStyle))
                 GUIUtility.systemCopyBuffer = code;
-            y += 56f * sc;
+            y += 62f * sc;
 
             // Segmented mode bar (SEPARATED | MIMIC | BLACKOUT)
             UnlistedMultiplayerMode mode = netState != null ? (UnlistedMultiplayerMode)netState.ActiveMode.Value : UnlistedMultiplayerMode.Separated;
-            Rect modePill = new Rect(px + pad, y, 420f * sc, 36f * sc);
+            Rect modePill = new Rect(px + pad, y, 520f * sc, 44f * sc);
             GUI.Box(modePill, GUIContent.none, skin.PillDarkStyle);
             if (isHost && GUI.Button(modePill, GUIContent.none, GUIStyle.none))
                 OnCycleModeRequested?.Invoke();
-            DrawShadowed(new Rect(modePill.x + 18f * sc, modePill.y, 128f * sc, modePill.height), "SEPARATED", _subStyle, mode == UnlistedMultiplayerMode.Separated ? ColPhosphor : ColDimWhite);
-            DrawShadowed(new Rect(modePill.x + 148f * sc, modePill.y, 16f * sc, modePill.height), "|", _subStyle, ColDimWhite);
-            DrawShadowed(new Rect(modePill.x + 168f * sc, modePill.y, 82f * sc, modePill.height), "MIMIC", _subStyle, mode == UnlistedMultiplayerMode.Mimic ? ColPhosphor : ColDimWhite);
-            DrawShadowed(new Rect(modePill.x + 252f * sc, modePill.y, 16f * sc, modePill.height), "|", _subStyle, ColDimWhite);
-            DrawShadowed(new Rect(modePill.x + 272f * sc, modePill.y, 134f * sc, modePill.height), "BLACKOUT", _subStyle, mode == UnlistedMultiplayerMode.Blackout ? ColPhosphor : ColDimWhite);
-            y += 56f * sc;
+            DrawShadowed(new Rect(modePill.x + 22f * sc, modePill.y, 158f * sc, modePill.height), "SEPARATED", _subStyle, mode == UnlistedMultiplayerMode.Separated ? ColPhosphor : ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 182f * sc, modePill.y, 18f * sc, modePill.height), "|", _subStyle, ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 204f * sc, modePill.y, 102f * sc, modePill.height), "MIMIC", _subStyle, mode == UnlistedMultiplayerMode.Mimic ? ColPhosphor : ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 308f * sc, modePill.y, 18f * sc, modePill.height), "|", _subStyle, ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 330f * sc, modePill.y, 166f * sc, modePill.height), "BLACKOUT", _subStyle, mode == UnlistedMultiplayerMode.Blackout ? ColPhosphor : ColDimWhite);
+            y += 60f * sc;
 
             // Exact 3x2 grid of unit cards & dashed EMPTY SLOT cards
             int sessionPlayerCount = (session != null && session.ActiveSession != null && session.ActiveSession.Players != null)
@@ -306,7 +309,7 @@ namespace Backrooms.Unlisted.Multiplayer
             GUI.DrawTexture(new Rect(px + pad, footY - 14f * sc, innerW, 1.5f), skin.White);
             GUI.color = prev;
 
-            float abH = 44f * sc;
+            float abH = 52f * sc;
             float ax = px + pad;
             if (isHost)
             {
@@ -316,27 +319,27 @@ namespace Backrooms.Unlisted.Multiplayer
 #endif
                 if (canStart)
                 {
-                    if (skin.ButtonGlowingAmber(new Rect(ax, footY, 198f * sc, abH), displayCount >= 2 ? "START TAPE" : "START SOLO TEST", _labelStyle))
+                    if (skin.ButtonGlowingAmber(new Rect(ax, footY - 4f * sc, 232f * sc, abH), displayCount >= 2 ? "START TAPE" : "START SOLO", _labelStyle))
                         OnStartTapeRequested?.Invoke();
                 }
                 else
                 {
-                    GUI.Box(new Rect(ax, footY, 210f * sc, abH), "WAITING 2+ UNITS", skin.BtnDarkStyle);
+                    GUI.Box(new Rect(ax, footY - 4f * sc, 260f * sc, abH), "WAITING 2+ UNITS", skin.BtnDarkStyle);
                 }
-                ax += 220f * sc;
+                ax += 280f * sc;
             }
             else
             {
-                if (GUI.Button(new Rect(ax, footY, 134f * sc, abH), LocalReady ? "READY ✓" : "READY", LocalReady ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
+                if (GUI.Button(new Rect(ax, footY - 4f * sc, 168f * sc, abH), LocalReady ? "READY ✓" : "READY", LocalReady ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
                     OnToggleReadyRequested?.Invoke();
-                ax += 150f * sc;
+                ax += 186f * sc;
             }
 
             bool micOn = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted;
-            if (GUI.Button(new Rect(ax, footY, 184f * sc, abH), micOn ? "MIC ON" : "MIC TOGGLE", micOn ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
+            if (GUI.Button(new Rect(ax, footY - 4f * sc, 210f * sc, abH), micOn ? "MIC ON" : "MIC TOGGLE", micOn ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
                 OnToggleMicRequested?.Invoke();
 
-            if (GUI.Button(new Rect(px + pw - pad - 122f * sc, footY, 122f * sc, abH), "LEAVE", skin.BtnDarkStyle))
+            if (GUI.Button(new Rect(px + pw - pad - 154f * sc, footY - 4f * sc, 154f * sc, abH), "LEAVE", skin.BtnDarkStyle))
                 OnLeaveLobbyRequested?.Invoke();
         }
 
@@ -431,12 +434,13 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void ScaleFonts(float sc)
         {
-            _titleStyle.fontSize = Mathf.RoundToInt(28f * sc);
-            _codeStyle.fontSize = Mathf.RoundToInt(36f * sc);
-            _labelStyle.fontSize = Mathf.RoundToInt(17f * sc);
-            _subStyle.fontSize = Mathf.RoundToInt(13f * sc);
-            _btnStyle.fontSize = Mathf.RoundToInt(16f * sc);
-            _btnActiveStyle.fontSize = Mathf.RoundToInt(16f * sc);
+            UnlistedUiSkin.Shared.ApplyScale(sc);
+            _titleStyle.fontSize = Mathf.RoundToInt(34f * sc);
+            _codeStyle.fontSize = Mathf.RoundToInt(38f * sc);
+            _labelStyle.fontSize = Mathf.RoundToInt(22f * sc);
+            _subStyle.fontSize = Mathf.RoundToInt(18f * sc);
+            _btnStyle.fontSize = Mathf.RoundToInt(19f * sc);
+            _btnActiveStyle.fontSize = Mathf.RoundToInt(19f * sc);
         }
 
         private static Texture2D MakeSolid(Color c)

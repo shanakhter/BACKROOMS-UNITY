@@ -635,6 +635,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
             if (sessionManager != null && sessionManager.IsInSession)
             {
+                if (vivox != null && _ctrl != null) vivox.VoiceVolume01 = _ctrl.LocalVoiceVolume;
                 RegisterCtrlMessaging();
                 BindMatchStateIfReady();
 

@@ -126,9 +126,9 @@ Shader "Hidden/Unlisted/VhsUber"
                     float mA = 1.0 - smoothstep(0.004, 0.022, abs(frac(baseUv.y - pPosA + 0.5) - 0.5));
                     float mB = (1.0 - smoothstep(0.003, 0.016, abs(frac(baseUv.y - pPosB + 0.5) - 0.5))) * 0.78;
                     float pBand = saturate(mA + mB) * pauseM;
-                    uv.x += (rowRand - 0.5) * 0.016 * pBand;
+                    uv.x += (rowRand - 0.5) * 0.005 * pBand;
                     float pSpeck = VhsHashLite(float2(floor(baseUv.x * 320.0), pxRow) + float2(frameT * 5.7, frameT * 13.1));
-                    trackingAdd += pBand * smoothstep(0.50, 0.97, pSpeck) * 0.22;
+                    trackingAdd += pBand * smoothstep(0.62, 0.99, pSpeck) * 0.045;
                 }
                 else if (tear > 0.005 || _LineJitter > 0.0002 || _TrackingStrength > 0.005)
                 {
@@ -229,8 +229,8 @@ Shader "Hidden/Unlisted/VhsUber"
                     if (sdf < 0.002)
                     {
                         float mask = 1.0 - smoothstep(-0.002, 0.002, sdf);
-                        float blurR = _FrostParams.z * 0.016;
-                        half3 acc = col * 0.16h;
+                        float blurR = _FrostParams.z * 0.0075;
+                        half3 acc = col * 0.14h;
                         float2 offs[8] = {
                             float2( 1.0,  0.0), float2(-1.0,  0.0),
                             float2( 0.0,  1.0), float2( 0.0, -1.0),
@@ -241,8 +241,8 @@ Shader "Hidden/Unlisted/VhsUber"
                         for (int k = 0; k < 8; k++)
                         {
                             float2 o = float2(offs[k].x / aspect, offs[k].y);
-                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR)).rgb * 0.06h;
-                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR * 2.1)).rgb * 0.045h;
+                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR)).rgb * 0.062h;
+                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR * 1.95)).rgb * 0.0455h;
                         }
                         half3 frosted = acc * half3(0.95h, 0.94h, 0.90h);
                         frosted = lerp(frosted, half3(0.055h, 0.052h, 0.042h), (half)_FrostParams.y);

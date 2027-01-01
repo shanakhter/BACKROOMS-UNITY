@@ -10,6 +10,7 @@ Shader "Unlisted/LiminalWorldMap"
         _WallHeightRef ("Wall AO Height Ref", Float) = 4.65
         _UseVerticalAO ("Enable Contact AO", Range(0, 1)) = 1.0
         _CeilingLift ("Ceiling Diffuse Lift", Range(0, 0.5)) = 0.08
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull Mode", Float) = 2
     }
 
     SubShader
@@ -26,7 +27,7 @@ Shader "Unlisted/LiminalWorldMap"
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
 
-            Cull Back
+            Cull [_Cull]
             ZWrite On
             ZTest LEqual
 

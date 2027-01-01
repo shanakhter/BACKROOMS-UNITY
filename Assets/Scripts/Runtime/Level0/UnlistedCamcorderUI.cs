@@ -97,7 +97,8 @@ namespace Backrooms.Runtime.Level0
         public int FpsLimit = 60;
         public bool InvertY = false;
         public bool HudLarge = false;
-        public string InstalledVersionLabel = "v0.5.61";
+        public string InstalledVersionLabel = "v0.5.62";
+        public string UpdateStatusInline = string.Empty;
         public float Battery01 = 1f;
         private int _settingsTab; // 0 = GRAPHICS, 1 = CONTROLS & AUDIO
         public float RunElapsedSeconds;
@@ -765,13 +766,14 @@ namespace Backrooms.Runtime.Level0
                 DrawShadowedLabel(new Rect(leftX, y + rowH * 3f, innerW, rowH), "LEFT SIDE: MOVE  ·  RIGHT SIDE: LOOK  ·  ANDROID BACK: PAUSE", _subHeaderStyle, ColDimWhite);
             }
 
-            // Footer: installed version + CHECK UPDATE amber-outline button
-            float footY = py + ph - 62f * _uiScale;
+            // Footer: installed version + inline status + CHECK UPDATE amber-outline button
+            float footY = py + ph - 64f * _uiScale;
             GUI.color = new Color(0.45f, 0.43f, 0.39f, 0.35f);
             GUI.DrawTexture(new Rect(px + pad, footY - 10f * _uiScale, innerW, 1.5f), skin.White);
             GUI.color = prev;
-            DrawShadowedLabel(new Rect(px + pad, footY, 240f * _uiScale, 40f * _uiScale), InstalledVersionLabel, _subHeaderStyle, ColDimWhite);
-            if (GUI.Button(new Rect(px + pw - pad - 188f * _uiScale, footY, 188f * _uiScale, 40f * _uiScale), "CHECK UPDATE", skin.BtnAmberOutlineStyle))
+            string footVer = string.IsNullOrEmpty(UpdateStatusInline) ? InstalledVersionLabel : $"{InstalledVersionLabel}  ·  {UpdateStatusInline}";
+            DrawShadowedLabel(new Rect(px + pad, footY, innerW - 240f * _uiScale, 44f * _uiScale), footVer, _subHeaderStyle, string.IsNullOrEmpty(UpdateStatusInline) ? ColDimWhite : UnlistedUiSkin.ColAmberBright);
+            if (GUI.Button(new Rect(px + pw - pad - 220f * _uiScale, footY, 220f * _uiScale, 44f * _uiScale), "CHECK UPDATE", skin.BtnAmberOutlineStyle))
                 OnCheckUpdateRequested?.Invoke();
         }
 
@@ -905,34 +907,38 @@ namespace Backrooms.Runtime.Level0
         private void DrawPausedOverlay()
         {
             UnlistedUiSkin skin = UnlistedUiSkin.Shared;
-            float colW = 390f * _uiScale;
-            float ph = 370f * _uiScale;
-            float x = (Screen.width - colW) * 0.5f;
-            float y = (Screen.height - ph) * 0.5f;
-            Rect card = new Rect(x - 32f * _uiScale, y - 24f * _uiScale, colW + 64f * _uiScale, ph + 48f * _uiScale);
+            float colW = 420f * _uiScale;
+            float bh = Mathf.Max(_minTapPx, 58f * _uiScale);
+            float gap = 14f * _uiScale;
+            // Phase-6b fix: dynamically fit all 4 buttons + padding so EXIT NEVER overflows below the card!
+            float headerH = 66f * _uiScale;
+            float padX = 36f * _uiScale;
+            float padY = 28f * _uiScale;
+            float ph = padY * 2f + headerH + bh * 4f + gap * 3f;
+            float cx = (Screen.width - colW) * 0.5f;
+            float cy = (Screen.height - ph) * 0.5f;
+            Rect card = new Rect(cx - padX, cy, colW + padX * 2f, ph);
 
-            UnlistedUiSkin.RequestFrost(card, 18f * _uiScale, 0.58f, 1.35f);
+            UnlistedUiSkin.RequestFrost(card, 18f * _uiScale, 0.60f, 1.25f);
             GUI.Box(card, GUIContent.none, skin.BoxGlassCard);
 
-            float bh = _minTapPx;
-            float gap = 12f * _uiScale;
+            float y = cy + padY;
+            DrawShadowedLabel(new Rect(cx, y, colW, 46f * _uiScale), "||  PAUSED", _titleStyle, ColPhosphor);
+            y += headerH;
 
-            DrawShadowedLabel(new Rect(x, y, colW, 44f * _uiScale), "||  PAUSED", _titleStyle, ColPhosphor);
-            y += 60f * _uiScale;
-
-            if (skin.ButtonGlowingAmber(new Rect(x, y, colW, bh), "RESUME", _hudTextStyle))
+            if (skin.ButtonGlowingAmber(new Rect(cx, y, colW, bh), "RESUME", _hudTextStyle))
                 SetPaused(false);
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "RESTART", skin.BtnDarkStyle))
+            if (GUI.Button(new Rect(cx, y, colW, bh), "RESTART", skin.BtnDarkStyle))
                 OnRestartRequested?.Invoke();
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "SETTINGS", skin.BtnDarkStyle))
+            if (GUI.Button(new Rect(cx, y, colW, bh), "SETTINGS", skin.BtnDarkStyle))
             {
                 _settingsReturnMode = UiMode.Paused;
                 Mode = UiMode.SettingsMenu;
             }
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "EXIT", skin.BtnDarkStyle))
+            if (GUI.Button(new Rect(cx, y, colW, bh), "EXIT", skin.BtnDarkStyle))
                 ReturnToMainMenu();
         }
 
@@ -1047,22 +1053,23 @@ namespace Backrooms.Runtime.Level0
                 _touchBtnActiveStyle.normal.textColor = ColOffBlack;
             }
 
-            _titleStyle.fontSize = Mathf.RoundToInt(32f * _uiScale);
+            UnlistedUiSkin.Shared.ApplyScale(_uiScale);
+            _titleStyle.fontSize = Mathf.RoundToInt(36f * _uiScale);
             if (_stopTitleStyle == null)
             {
                 _stopTitleStyle = new GUIStyle(_titleStyle) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _stopTitleStyle.normal.textColor = ColPhosphor;
             }
-            _stopTitleStyle.fontSize = Mathf.RoundToInt(48f * _uiScale);
-            _subHeaderStyle.fontSize = Mathf.RoundToInt(14f * _uiScale);
-            _menuBtnStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
-            _menuBtnActiveStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
-            _menuBareStyle.fontSize = Mathf.RoundToInt(22f * _uiScale);
-            _menuCardSubStyle.fontSize = Mathf.RoundToInt(12f * _uiScale);
-            _hudTextStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
-            _hudRightStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
-            _touchBtnStyle.fontSize = Mathf.RoundToInt(13f * _uiScale);
-            _touchBtnActiveStyle.fontSize = Mathf.RoundToInt(13f * _uiScale);
+            _stopTitleStyle.fontSize = Mathf.RoundToInt(54f * _uiScale);
+            _subHeaderStyle.fontSize = Mathf.RoundToInt(17f * _uiScale);
+            _menuBtnStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
+            _menuBtnActiveStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
+            _menuBareStyle.fontSize = Mathf.RoundToInt(26f * _uiScale);
+            _menuCardSubStyle.fontSize = Mathf.RoundToInt(15f * _uiScale);
+            _hudTextStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
+            _hudRightStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
+            _touchBtnStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
+            _touchBtnActiveStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
         }
 
         private void DrawIconTouchButton(Rect r, Texture2D icon, string label, bool active, float alpha)

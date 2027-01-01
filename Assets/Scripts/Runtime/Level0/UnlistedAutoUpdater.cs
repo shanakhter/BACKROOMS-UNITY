@@ -58,6 +58,7 @@ namespace Backrooms.Runtime.Level0
         public UpdaterState State { get; private set; } = UpdaterState.Idle;
         public string InstalledVersionName { get; private set; } = "0.5.0";
         public int InstalledVersionCode { get; private set; }
+        public string StatusHint { get; private set; } = string.Empty;
 
         private string _updatesDir;
         private string _apkPath;
@@ -143,6 +144,7 @@ namespace Backrooms.Runtime.Level0
 
             if (Application.internetReachability == NetworkReachability.NotReachable)
             {
+                StatusHint = "OFFLINE";
                 if (!silent)
                 {
                     _errorMsg = "OFFLINE — NO SIGNAL";
@@ -153,6 +155,7 @@ namespace Backrooms.Runtime.Level0
 
             CancelActiveRequests();
             State = UpdaterState.Checking;
+            StatusHint = "CHECKING...";
             _errorMsg = string.Empty;
 
             string url = DefaultManifestUrl + "?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -172,6 +175,7 @@ namespace Backrooms.Runtime.Level0
             {
                 if (req.result != UnityWebRequest.Result.Success)
                 {
+                    StatusHint = "CHECK FAILED";
                     if (!silent)
                     {
                         _errorMsg = "UPDATE CHECK FAILED";
@@ -209,10 +213,12 @@ namespace Backrooms.Runtime.Level0
                     State = UpdaterState.UpdateAvailable;
                     string vn = string.IsNullOrEmpty(manifest.versionName) ? ("#" + manifest.versionCode) : manifest.versionName;
                     _statusLine = $"UPDATE  v{vn}  AVAILABLE";
+                    StatusHint = $"UPDATE v{vn} FOUND!";
                 }
                 else
                 {
                     State = UpdaterState.Idle;
+                    StatusHint = "UP TO DATE";
                 }
             }
             catch (Exception ex)
@@ -538,6 +544,7 @@ namespace Backrooms.Runtime.Level0
             float btnH = Mathf.Max(40f * sc, 38f * dpi);
 
             ScaleFonts(sc);
+            skin.ApplyScale(sc);
             GUI.Box(new Rect(bx, by, bw, cardH), GUIContent.none, skin.BoxGlassAmber);
 
             float pad = 16f * sc;

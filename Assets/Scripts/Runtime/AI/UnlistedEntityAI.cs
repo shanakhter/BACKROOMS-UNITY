@@ -83,6 +83,7 @@ namespace Backrooms.Runtime.AI
         private readonly List<bool> _squadCrouching = new List<bool>(6);
         private BTNode _tree;
         private NavMeshPath _pathCache;
+        private readonly RaycastHit[] _losBuf = new RaycastHit[8];
 
         private bool _blackoutMode;
         private bool _roomOutageActive;
@@ -414,8 +415,7 @@ namespace Backrooms.Runtime.AI
 
                 if (flatDist <= effClose || (flatDist <= maxRange && inAngle))
                 {
-                    if (!Physics.Linecast(eye, target, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) ||
-                        hit.transform == cand || hit.transform.IsChildOf(cand))
+                    if (HasClearLineOfSight(eye, target, cand))
                     {
                         if (flatDist < bestDist)
                         {
@@ -471,23 +471,43 @@ namespace Backrooms.Runtime.AI
             Blackboard.playerShiningTorchOnMe = beamOnMe;
         }
 
+        private bool HasClearLineOfSight(Vector3 from, Vector3 to, Transform target)
+        {
+            Vector3 delta = to - from;
+            float dist = delta.magnitude;
+            if (dist < 0.05f) return true;
+            int hits = Physics.RaycastNonAlloc(from, delta / dist, _losBuf, dist, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits; i++)
+            {
+                Collider col = _losBuf[i].collider;
+                if (col == null) continue;
+                // CRITICAL CO-OP FIX: NEVER let any player's CharacterController capsule block LOS or catch
+                // against NetworkedHazmatRig (which has no collider of its own)!
+                if (col is CharacterController) continue;
+                Transform ht = col.transform;
+                if (ht == transform || ht.IsChildOf(transform)) continue;
+                if (target != null && (ht == target || ht.IsChildOf(target))) continue;
+                return false;
+            }
+            return true;
+        }
+
         private BTStatus CheckCanCatchPlayer(AiBlackboard bb, float dt)
         {
             if (_activeGraceTimer > 0f || _giveUpCd > 0f) return BTStatus.Failure;
-            if (!bb.playerVisibleNow || ActiveTarget == null)
+            if (ActiveTarget == null)
                 return BTStatus.Failure;
 
             // Strict horizontal XZ catch check (monster y=0 vs player y=1 no longer inflates distance!)
             float dx = ActiveTarget.position.x - transform.position.x;
             float dz = ActiveTarget.position.z - transform.position.z;
-            float effCatch = Mathf.Max(catchRange, 1.45f);
+            float effCatch = Mathf.Max(catchRange, 1.65f);
             if ((dx * dx + dz * dz) > effCatch * effCatch)
                 return BTStatus.Failure;
 
             Vector3 myChest = transform.position + Vector3.up * 1.45f;
             Vector3 playerChest = ActiveTarget.position + Vector3.up * 0.6f;
-            if (Physics.Linecast(myChest, playerChest, out RaycastHit hit, ~0, QueryTriggerInteraction.Ignore) &&
-                hit.transform != ActiveTarget && !hit.transform.IsChildOf(ActiveTarget))
+            if (!HasClearLineOfSight(myChest, playerChest, ActiveTarget))
                 return BTStatus.Failure;
 
             return BTStatus.Success;
@@ -500,12 +520,13 @@ namespace Backrooms.Runtime.AI
             if (isCoopMatch)
             {
                 // CRITICAL CO-OP FIX: NEVER invoke local OnPlayerCaught on Host when a remote Client is caught!
+                // Short 0.85s grace (no 3.5s give-up lockout!) so remaining survivors stay lethal targets!
                 Transform caughtTarget = ActiveTarget;
                 Blackboard.playerVisibleNow = false;
                 Blackboard.hasRecentlySeenPlayer = false;
                 ActiveTarget = null;
-                _activeGraceTimer = 2.6f;
-                _giveUpCd = 3.5f;
+                _activeGraceTimer = 0.85f;
+                _giveUpCd = 0f;
                 OnSquadPlayerCaught?.Invoke(caughtTarget);
                 return BTStatus.Success;
             }

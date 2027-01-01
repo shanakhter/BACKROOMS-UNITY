@@ -21,6 +21,7 @@ namespace Backrooms.Unlisted.Multiplayer
         public bool MicPermissionGranted { get; private set; }
         public bool IsMicMuted { get; private set; }
         public bool ShowMicPromptNotice { get; private set; }
+        public float VoiceVolume01 { get; set; } = 1.0f;
         public string ActiveChannelName { get; private set; } = string.Empty;
 
         private Transform _localCamTf;
@@ -241,8 +242,11 @@ namespace Backrooms.Unlisted.Multiplayer
                 if (p == null || p.IsSelf) continue;
 
                 int wallCount = CountWallsToDisplayName(ear, p.DisplayName);
-                // Vivox v16 local volume range: -50 (quiet/muffled) .. 0 (normal) .. +50
-                int targetVol = wallCount <= 0 ? 0 : (wallCount == 1 ? -18 : -32);
+                // Vivox v16 local volume range: -50 (quiet/muffled) .. 0 (normal)
+                int wallBase = wallCount <= 0 ? 0 : (wallCount == 1 ? -18 : -32);
+                int targetVol = VoiceVolume01 <= 0.01f
+                    ? -50
+                    : Mathf.Clamp(wallBase + Mathf.RoundToInt(Mathf.Lerp(-38f, 0f, Mathf.Clamp01(VoiceVolume01))), -50, 0);
                 try { p.SetLocalVolume(targetVol); }
                 catch { /* ignore transient leave */ }
             }
