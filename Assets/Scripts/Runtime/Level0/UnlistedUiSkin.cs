@@ -44,6 +44,7 @@ namespace Backrooms.Runtime.Level0
         public Texture2D SliderKnob;     // Round glowing amber slider knob
         public Texture2D SoftGlow;       // Warm radial amber glow halo behind primary CTAs
         public Texture2D VhsNoiseStrip;  // Bottom static snow band for VCR STOP screens
+        public Texture2D ScanlineTile;   // 1-draw-call repeating scanline overlay for STOP screens
 
         public GUIStyle BoxGlassCard;
         public GUIStyle BoxDarkCard;
@@ -80,6 +81,7 @@ namespace Backrooms.Runtime.Level0
             SliderKnob = MakeGlowDot(32, ColAmberBright, true);
             SoftGlow = MakeSoftRectGlow(64, ColAmberBright);
             VhsNoiseStrip = MakeVhsNoiseTex(256, 20);
+            ScanlineTile = MakeScanlineTileTex();
 
             BoxGlassCard = Make9SliceBox(GlassCard, 22, ColPhosphor);
             BoxGlassAmber = Make9SliceBox(GlassCardAmber, 18, ColPhosphor);
@@ -152,10 +154,9 @@ namespace Backrooms.Runtime.Level0
             Color prev = GUI.color;
             float t = Time.unscaledTime;
 
-            // Subtle drifting horizontal analog scanline bands (matches SIGNAL LOST mockup!)
-            GUI.color = new Color(0.75f, 0.80f, 0.96f, 0.035f);
-            for (int y = 0; y < Mathf.CeilToInt(h); y += 5)
-                GUI.DrawTexture(new Rect(0f, y, w, 1.5f), White);
+            // Single tiled draw call instead of 216+ per-frame DrawTexture calls!
+            GUI.color = new Color(1f, 1f, 1f, 1f);
+            GUI.DrawTextureWithTexCoords(new Rect(0f, 0f, w, h), ScanlineTile, new Rect(0f, 0f, 1f, h / 5f));
 
             float bandA = Mathf.Repeat(t * 0.08f, 1f) * h;
             float bandB = Mathf.Repeat(t * 0.045f + 0.52f, 1f) * h;
@@ -375,6 +376,19 @@ namespace Backrooms.Runtime.Level0
                     t.SetPixel(x, y, new Color(col.r, col.g, col.b, a));
                 }
             }
+            t.Apply();
+            return t;
+        }
+
+        private static Texture2D MakeScanlineTileTex()
+        {
+            Texture2D t = new Texture2D(1, 5, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
+            Color line = new Color(0.75f, 0.80f, 0.96f, 0.035f);
+            t.SetPixel(0, 0, line);
+            t.SetPixel(0, 1, Color.clear);
+            t.SetPixel(0, 2, Color.clear);
+            t.SetPixel(0, 3, Color.clear);
+            t.SetPixel(0, 4, Color.clear);
             t.Apply();
             return t;
         }

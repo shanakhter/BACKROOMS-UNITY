@@ -128,9 +128,7 @@ namespace Backrooms.Runtime.Level0
         private int _lastSpSec = -1;
         private string _cachedModeStamp = "ENDLESS";
 
-        // Touch idle fade (30% -> 10%)
         private float _lastTouchTime;
-        private float _touchAlpha = 0.30f;
 
         // Multi-touch state
         private int _moveFingerId = -1;
@@ -158,10 +156,6 @@ namespace Backrooms.Runtime.Level0
         // Cached textures & GUIStyles (allocated once!)
         private bool _stylesReady;
         private Texture2D _texWhite;
-        private Texture2D _texDarkSheet;
-        private Texture2D _texStopBlue;
-        private Texture2D _texRecDot;
-        private Texture2D _texPlayIcon;
         private Texture2D _texPauseIcon;
         private Texture2D _texBatt3;
         private Texture2D _texBatt2;
@@ -170,20 +164,14 @@ namespace Backrooms.Runtime.Level0
         private Texture2D _texTorchIcon;
         private Texture2D _texCrouchIcon;
         private Texture2D _texSprintIcon;
-        private Texture2D _texExitIcon;
         private GUIStyle _menuBareStyle;
-        private GUIStyle _menuAmberStyle;
         private GUIStyle _stopTitleStyle;
 
         private GUIStyle _titleStyle;
         private GUIStyle _subHeaderStyle;
-        private GUIStyle _menuBtnStyle;
-        private GUIStyle _menuBtnActiveStyle;
         private GUIStyle _menuCardSubStyle;
         private GUIStyle _hudTextStyle;
         private GUIStyle _hudRightStyle;
-        private GUIStyle _touchBtnStyle;
-        private GUIStyle _touchBtnActiveStyle;
 
         public void Initialize()
         {
@@ -325,10 +313,6 @@ namespace Backrooms.Runtime.Level0
             }
             if (_whiteoutAlpha > 0f)
                 _whiteoutAlpha = Mathf.Max(0f, _whiteoutAlpha - rawUnscaledDt * _whiteoutFadeSpeed);
-
-            float idle = Time.unscaledTime - _lastTouchTime;
-            float targetAlpha = idle > 3.5f ? 0.10f : 0.30f;
-            _touchAlpha = Mathf.MoveTowards(_touchAlpha, targetAlpha, rawUnscaledDt * 0.35f);
         }
 
         public TouchCommandState SampleGameplayInput(float rawDt)
@@ -481,7 +465,8 @@ namespace Backrooms.Runtime.Level0
             float bh = Mathf.Max(78f * _uiScale * sizeBoost, _minTapPx * 1.12f * sizeBoost);
             float gap = 12f * _uiScale;
 
-            _pauseBtnRect = new Rect(_safeRight - 52f * _uiScale, _safeTop - 4f * _uiScale, 52f * _uiScale, 52f * _uiScale);
+            float pauseSz = Mathf.Max(52f * _uiScale, _minTapPx * 0.90f);
+            _pauseBtnRect = new Rect(_safeRight - pauseSz, _safeTop - 4f * _uiScale, pauseSz, pauseSz);
             // Exact triangle action cluster from approved gameplay HUD screenshot: TORCH stacked above CROUCH + SPRINT!
             _sprintBtnRect = new Rect(_safeRight - bw, _safeBottom - bh, bw, bh);
             _crouchBtnRect = new Rect(_safeRight - bw * 2f - gap, _safeBottom - bh, bw, bh);
@@ -658,7 +643,10 @@ namespace Backrooms.Runtime.Level0
 
             DrawShadowedLabel(new Rect(px + pad, y, 320f * _uiScale, 42f * _uiScale), "SETTINGS", _titleStyle, ColPhosphor);
             if (GUI.Button(new Rect(px + pw - pad - 148f * _uiScale, y + 2f * _uiScale, 148f * _uiScale, 42f * _uiScale), "◄  BACK", skin.BtnDarkStyle))
+            {
+                PlayerPrefs.Save();
                 Mode = _settingsReturnMode;
+            }
             y += 52f * _uiScale;
 
             // Tabs: GRAPHICS | CONTROLS & AUDIO
@@ -688,9 +676,9 @@ namespace Backrooms.Runtime.Level0
             if (_settingsTab == 0)
             {
                 // Left column: Quality + toggles + FPS limit (exact screenshot layout!)
-                DrawShadowedLabel(new Rect(leftX, y, 118f * _uiScale, rowH), "QUALITY:", _hudTextStyle, ColPhosphor);
-                float qx = leftX + 124f * _uiScale;
-                float qRem = colW - 124f * _uiScale;
+                DrawShadowedLabel(new Rect(leftX, y, 122f * _uiScale, rowH), "QUALITY:", _hudTextStyle, ColPhosphor);
+                float qx = leftX + 128f * _uiScale;
+                float qRem = colW - 128f * _uiScale;
                 if (DrawInlineSeg(new Rect(qx, y, qRem * 0.40f, rowH), "BALANCED", QualityPresetIndex == 0)) ApplyQuality(0);
                 DrawShadowedLabel(new Rect(qx + qRem * 0.40f, y, 14f * _uiScale, rowH), "|", _subHeaderStyle, ColDimWhite);
                 if (DrawInlineSeg(new Rect(qx + qRem * 0.44f, y, qRem * 0.25f, rowH), "HIGH", QualityPresetIndex == 1)) ApplyQuality(1);
@@ -797,9 +785,9 @@ namespace Backrooms.Runtime.Level0
         private float DrawSliderRow(Rect r, string label, string valText, float t01)
         {
             UnlistedUiSkin skin = UnlistedUiSkin.Shared;
-            DrawShadowedLabel(new Rect(r.x, r.y, r.width * 0.42f, r.height), label, _hudTextStyle, ColPhosphor);
-            DrawShadowedLabel(new Rect(r.x + r.width * 0.36f, r.y, 70f * _uiScale, r.height), valText, _hudRightStyle, ColPhosphor);
-            float tx = r.x + r.width * 0.55f;
+            DrawShadowedLabel(new Rect(r.x, r.y, r.width * 0.37f, r.height), label, _hudTextStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(r.x + r.width * 0.37f, r.y, r.width * 0.17f, r.height), valText, _hudRightStyle, ColPhosphor);
+            float tx = r.x + r.width * 0.57f;
             float tw = r.xMax - tx - 8f * _uiScale;
             Rect track = new Rect(tx, r.center.y - 3f * _uiScale, tw, 6f * _uiScale);
             return skin.DrawAmberSlider(track, t01, 20f * _uiScale);
@@ -1002,10 +990,6 @@ namespace Backrooms.Runtime.Level0
             {
                 _stylesReady = true;
                 _texWhite = MakeSolid(Color.white);
-                _texDarkSheet = MakeSolid(new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.90f));
-                _texStopBlue = MakeSolid(ColStopBlue);
-                _texRecDot = MakeCircleTex(24, ColRecRed);
-                _texPlayIcon = Resources.Load<Texture2D>("UI/Hi8/play") ?? MakePlayTex(24, ColPhosphor);
                 _texPauseIcon = Resources.Load<Texture2D>("UI/Hi8/pause") ?? MakePauseTex(24, ColPhosphor);
                 _texBatt3 = Resources.Load<Texture2D>("UI/Hi8/batt_3") ?? MakeBatteryTex(ColPhosphor, 3);
                 _texBatt2 = MakeBatteryTex(ColPhosphor, 2);
@@ -1014,7 +998,6 @@ namespace Backrooms.Runtime.Level0
                 _texTorchIcon = Resources.Load<Texture2D>("UI/Hi8/torch");
                 _texCrouchIcon = Resources.Load<Texture2D>("UI/Hi8/crouch");
                 _texSprintIcon = Resources.Load<Texture2D>("UI/Hi8/sprint");
-                _texExitIcon = Resources.Load<Texture2D>("UI/Hi8/exit_door");
 
                 _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _titleStyle.normal.textColor = ColPhosphor;
@@ -1025,17 +1008,6 @@ namespace Backrooms.Runtime.Level0
                 _menuBareStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _menuBareStyle.normal.textColor = ColPhosphor;
 
-                _menuAmberStyle = new GUIStyle(GUI.skin.box);
-                _menuAmberStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.72f));
-
-                _menuBtnStyle = new GUIStyle(GUI.skin.box) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(18, 12, 0, 0) };
-                _menuBtnStyle.normal.background = MakeSolid(new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.56f));
-                _menuBtnStyle.normal.textColor = ColPhosphor;
-
-                _menuBtnActiveStyle = new GUIStyle(_menuBtnStyle);
-                _menuBtnActiveStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.34f));
-                _menuBtnActiveStyle.normal.textColor = ColPhosphor;
-
                 _menuCardSubStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Normal, alignment = TextAnchor.MiddleLeft };
                 _menuCardSubStyle.normal.textColor = ColDimWhite;
 
@@ -1043,14 +1015,6 @@ namespace Backrooms.Runtime.Level0
                 _hudTextStyle.normal.textColor = ColPhosphor;
 
                 _hudRightStyle = new GUIStyle(_hudTextStyle) { alignment = TextAnchor.MiddleRight };
-
-                _touchBtnStyle = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
-                _touchBtnStyle.normal.background = MakeSolid(new Color(0.08f, 0.08f, 0.07f, 0.85f));
-                _touchBtnStyle.normal.textColor = ColPhosphor;
-
-                _touchBtnActiveStyle = new GUIStyle(_touchBtnStyle);
-                _touchBtnActiveStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.78f));
-                _touchBtnActiveStyle.normal.textColor = ColOffBlack;
             }
 
             UnlistedUiSkin.Shared.ApplyScale(_uiScale);
@@ -1062,14 +1026,10 @@ namespace Backrooms.Runtime.Level0
             }
             _stopTitleStyle.fontSize = Mathf.RoundToInt(54f * _uiScale);
             _subHeaderStyle.fontSize = Mathf.RoundToInt(17f * _uiScale);
-            _menuBtnStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
-            _menuBtnActiveStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
             _menuBareStyle.fontSize = Mathf.RoundToInt(26f * _uiScale);
             _menuCardSubStyle.fontSize = Mathf.RoundToInt(15f * _uiScale);
             _hudTextStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
             _hudRightStyle.fontSize = Mathf.RoundToInt(20f * _uiScale);
-            _touchBtnStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
-            _touchBtnActiveStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
         }
 
         private void DrawIconTouchButton(Rect r, Texture2D icon, string label, bool active, float alpha)
@@ -1102,32 +1062,6 @@ namespace Backrooms.Runtime.Level0
         {
             Texture2D t = new Texture2D(1, 1);
             t.SetPixel(0, 0, c);
-            t.Apply();
-            return t;
-        }
-
-        private static Texture2D MakeCircleTex(int s, Color c)
-        {
-            Texture2D t = new Texture2D(s, s);
-            float r = s * 0.45f;
-            Vector2 mid = new Vector2(s * 0.5f, s * 0.5f);
-            for (int y = 0; y < s; y++)
-                for (int x = 0; x < s; x++)
-                    t.SetPixel(x, y, Vector2.Distance(new Vector2(x, y), mid) <= r ? c : Color.clear);
-            t.Apply();
-            return t;
-        }
-
-        private static Texture2D MakePlayTex(int s, Color c)
-        {
-            Texture2D t = new Texture2D(s, s);
-            for (int y = 0; y < s; y++)
-                for (int x = 0; x < s; x++)
-                {
-                    float ny = Mathf.Abs((y / (float)s) - 0.5f) * 2f;
-                    float nx = x / (float)s;
-                    t.SetPixel(x, y, nx <= (1f - ny) ? c : Color.clear);
-                }
             t.Apply();
             return t;
         }

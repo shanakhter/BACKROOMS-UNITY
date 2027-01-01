@@ -583,11 +583,18 @@ namespace Backrooms.Runtime.AI
             return BTStatus.Running;
         }
 
+        private static float FlatDistSq(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x;
+            float dz = a.z - b.z;
+            return dx * dx + dz * dz;
+        }
+
         private BTStatus DoInvestigateSound(AiBlackboard bb, float dt)
         {
             float mult = _director != null ? _director.SpeedMultiplier : 1f;
             MoveToward(bb.lastHeardSoundPos, searchSpeed * mult, 0.55f);
-            if (Vector3.Distance(transform.position, bb.lastHeardSoundPos) < 1.8f)
+            if (FlatDistSq(transform.position, bb.lastHeardSoundPos) < 1.8f * 1.8f)
             {
                 _sweepTimer = sweepPauseDuration * 0.85f;
                 bb.hasRecentlyHeardSound = false;
@@ -598,7 +605,7 @@ namespace Backrooms.Runtime.AI
         private BTStatus DoSearchLastSeen(AiBlackboard bb, float dt)
         {
             float mult = _director != null ? _director.SpeedMultiplier : 1f;
-            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 1.9f)
+            if (!bb.hasTargetPos || FlatDistSq(transform.position, bb.currentTargetPos) < 1.9f * 1.9f)
             {
                 if (_searchWaypointsChecked == 0)
                 {
@@ -686,7 +693,7 @@ namespace Backrooms.Runtime.AI
                 return BTStatus.Running;
             }
 
-            if (!bb.hasTargetPos || Vector3.Distance(transform.position, bb.currentTargetPos) < 2.0f)
+            if (!bb.hasTargetPos || FlatDistSq(transform.position, bb.currentTargetPos) < 2.0f * 2.0f)
             {
                 if (_director != null && _director.TrySamplePointInPatrolRing(out Vector3 nextPos, 1f))
                 {

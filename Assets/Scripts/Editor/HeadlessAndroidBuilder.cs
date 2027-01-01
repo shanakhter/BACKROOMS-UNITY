@@ -160,7 +160,6 @@ namespace Backrooms.Editor
             Texture2D roofNm = LoadLiminalityTex("RoofTexture_MN.png");
             Texture2D concTex = LoadLiminalityTex("enduit_004.png");
             Texture2D doorTex = LoadLiminalityTex("Old_white_wooden_doort_BaseColor.png");
-            Texture2D doorNm = LoadLiminalityTex("Old_white_wooden_door_Normal.png");
 
             A24MaterialSet s = new A24MaterialSet
             {
@@ -188,7 +187,10 @@ namespace Backrooms.Editor
             if (m == null) m = new Material(sh);
             else m.shader = sh;
             m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Metallic", 0.0f);
             m.SetFloat("_Smoothness", smooth);
+            m.SetTexture("_MetallicGlossMap", null);
+            m.DisableKeyword("_METALLICGLOSSMAP");
             m.SetFloat("_WallHeightRef", A24WorldPlan.StdCeilingY);
             m.SetFloat("_UseVerticalAO", verticalAo);
             m.SetFloat("_CeilingLift", ceilLift);
@@ -272,18 +274,20 @@ namespace Backrooms.Editor
                 Material nbcSuitMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", worldSh,
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_Normal.png",
+                    "Assets/Resources/Models/Player/Textures/HazmatSuit_MetallicSmooth.png",
                     new Color(0.98f, 0.96f, 0.90f, 1f), 0.26f, 0.85f);
                 Material nbcMaskMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", worldSh,
                     "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
+                    "Assets/Resources/Models/Player/Textures/GasMask_MetallicSmooth.png",
                     new Color(0.92f, 0.92f, 0.92f, 1f), 0.22f, 0.85f);
                 // See-through dark smoked-gray glass visor (sleek dark polycarbonate, full black gas mask clearly visible inside!)
                 Material nbcGlassMat = BuildHazmatSmokedGlassMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", unlit,
                     new Color(0.03f, 0.035f, 0.045f, 0.46f));
                 Material nbcBootsMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", worldSh,
-                    null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
+                    null, null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
                 Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
-                    null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
+                    null, null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
                 // Phase-6b fix: Double-sided Cull Off strictly on Hazmat suit & gas mask so inside of hood is NEVER see-through!
                 nbcSuitMat.SetFloat("_Cull", 0f);
                 SaveMat(nbcSuitMat, $"{A24MatsDir}/M_Hazmat_NBC_Suit.mat");
@@ -443,7 +447,7 @@ namespace Backrooms.Editor
             return saved;
         }
 
-        private static Material BuildHazmatWorldMaterial(string matPath, Shader worldSh, string basePath, string normPath, Color tint, float smooth, float bumpScale)
+        private static Material BuildHazmatWorldMaterial(string matPath, Shader worldSh, string basePath, string normPath, string metallicSmoothPath, Color tint, float smooth, float bumpScale)
         {
             Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             if (m == null) m = new Material(worldSh);
@@ -451,13 +455,25 @@ namespace Backrooms.Editor
 
             Texture2D baseTex = !string.IsNullOrEmpty(basePath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(basePath) : null;
             Texture2D normTex = !string.IsNullOrEmpty(normPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(normPath) : null;
+            Texture2D msTex = !string.IsNullOrEmpty(metallicSmoothPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(metallicSmoothPath) : null;
 
             m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Metallic", 0.0f);
             m.SetFloat("_Smoothness", smooth);
             m.SetFloat("_WallHeightRef", A24WorldPlan.StdCeilingY);
             m.SetFloat("_UseVerticalAO", 0.0f);
             m.SetFloat("_CeilingLift", 0.0f);
             m.SetTexture("_BaseMap", baseTex);
+            if (msTex != null)
+            {
+                m.SetTexture("_MetallicGlossMap", msTex);
+                m.EnableKeyword("_METALLICGLOSSMAP");
+            }
+            else
+            {
+                m.SetTexture("_MetallicGlossMap", null);
+                m.DisableKeyword("_METALLICGLOSSMAP");
+            }
             if (normTex != null && bumpScale > 0.001f)
             {
                 m.SetTexture("_BumpMap", normTex);
@@ -471,6 +487,7 @@ namespace Backrooms.Editor
             }
             m.enableInstancing = false;
             SaveMat(m, matPath);
+            Debug.Log($"[Phase-6c][HazmatPBR] '{Path.GetFileName(matPath)}' base={baseTex != null} norm={normTex != null} metallicSmooth={msTex != null}");
             return m;
         }
 

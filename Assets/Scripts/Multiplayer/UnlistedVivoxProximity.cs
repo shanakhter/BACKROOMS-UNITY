@@ -277,7 +277,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 for (int h = 0; h < hits; h++)
                 {
                     Collider col = _hitBuf[h].collider;
-                    if (col == null) continue;
+                    if (col == null || col is CharacterController) continue;
                     Transform ht = col.transform;
                     if (ht == _localCamTf || ht.IsChildOf(_localCamTf) || _localCamTf.IsChildOf(ht)) continue;
                     if (ht == rig.transform || ht.IsChildOf(rig.transform)) continue;

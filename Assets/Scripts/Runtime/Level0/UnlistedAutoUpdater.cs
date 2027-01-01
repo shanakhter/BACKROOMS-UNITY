@@ -76,11 +76,8 @@ namespace Backrooms.Runtime.Level0
         private float _bootDelayTimer = 1.6f;
 
         private bool _stylesReady;
-        private Texture2D _texWhite;
         private GUIStyle _titleStyle;
         private GUIStyle _subStyle;
-        private GUIStyle _btnStyle;
-        private GUIStyle _btnActiveStyle;
 
         private void Awake()
         {
@@ -191,6 +188,7 @@ namespace Backrooms.Runtime.Level0
                 string json = req.downloadHandler != null ? req.downloadHandler.text : string.Empty;
                 if (string.IsNullOrWhiteSpace(json) || json.Length > 16384)
                 {
+                    StatusHint = "CHECK FAILED";
                     State = silent ? UpdaterState.Idle : UpdaterState.Error;
                     if (!silent) _errorMsg = "INVALID MANIFEST";
                     return;
@@ -200,8 +198,9 @@ namespace Backrooms.Runtime.Level0
                 if (manifest == null ||
                     manifest.versionCode <= 0 ||
                     string.IsNullOrEmpty(manifest.apkUrl) ||
-                    !manifest.apkUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    !manifest.apkUrl.StartsWith("https://github.com/shanakhter/BACKROOMS-UNITY/releases/download/", StringComparison.OrdinalIgnoreCase))
                 {
+                    StatusHint = "CHECK FAILED";
                     State = silent ? UpdaterState.Idle : UpdaterState.Error;
                     if (!silent) _errorMsg = "BAD UPDATE URL";
                     return;
@@ -224,6 +223,7 @@ namespace Backrooms.Runtime.Level0
             catch (Exception ex)
             {
                 Debug.LogWarning($"[Updater] Manifest parse skipped: {ex.Message}");
+                StatusHint = "CHECK FAILED";
                 State = silent ? UpdaterState.Idle : UpdaterState.Error;
                 if (!silent) _errorMsg = "UPDATE PARSE ERROR";
             }
@@ -531,7 +531,6 @@ namespace Backrooms.Runtime.Level0
             float h = Mathf.Max(1f, Screen.height);
             float sc = Mathf.Clamp(h / 720f, 1.0f, 2.2f);
             float dpi = Screen.dpi > 10f ? Screen.dpi / 160f : sc;
-            float bh = Mathf.Max(46f * dpi, 48f * sc);
             float safeR = Mathf.Min(Screen.safeArea.xMax - 12f, w * 0.95f);
             float safeB = Mathf.Min((h - Screen.safeArea.yMin) - 12f, h * 0.95f);
 
@@ -617,34 +616,14 @@ namespace Backrooms.Runtime.Level0
         {
             if (_stylesReady) return;
             _stylesReady = true;
-            _texWhite = new Texture2D(1, 1);
-            _texWhite.SetPixel(0, 0, Color.white);
-            _texWhite.Apply();
-
             _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _subStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Normal, alignment = TextAnchor.MiddleLeft };
-            _btnStyle = new GUIStyle(GUI.skin.box) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            _btnStyle.normal.background = MakeSolid(new Color(0.14f, 0.14f, 0.12f, 0.90f));
-            _btnStyle.normal.textColor = ColPhosphor;
-            _btnActiveStyle = new GUIStyle(_btnStyle);
-            _btnActiveStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.60f));
-            _btnActiveStyle.normal.textColor = ColPhosphor;
         }
 
         private void ScaleFonts(float sc)
         {
             _titleStyle.fontSize = Mathf.RoundToInt(16f * sc);
             _subStyle.fontSize = Mathf.RoundToInt(12f * sc);
-            _btnStyle.fontSize = Mathf.RoundToInt(15f * sc);
-            _btnActiveStyle.fontSize = Mathf.RoundToInt(15f * sc);
-        }
-
-        private static Texture2D MakeSolid(Color c)
-        {
-            Texture2D t = new Texture2D(1, 1);
-            t.SetPixel(0, 0, c);
-            t.Apply();
-            return t;
         }
     }
 }

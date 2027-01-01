@@ -99,6 +99,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
             byte slot = FindNextFreeSlot();
             bool isHost = clientId == NetworkManager.ServerClientId;
+            bool inLobby = (MatchPhase)CurrentPhase.Value == MatchPhase.Lobby;
             Roster.Add(new PlayerRosterEntry
             {
                 ClientId = clientId,
@@ -106,7 +107,7 @@ namespace Backrooms.Unlisted.Multiplayer
                 Callsign = new FixedString32Bytes($"UNIT {slot:00}"),
                 IsHost = isHost,
                 IsReady = isHost,
-                IsAlive = true,
+                IsAlive = inLobby,
                 IsEscaped = false,
                 MicGranted = false,
                 WorldLoaded = false
@@ -261,6 +262,7 @@ namespace Backrooms.Unlisted.Multiplayer
         public void NotifyPlayerEnteredExitServerRpc(RpcParams rpcParams = default)
         {
             if (!IsServer) return;
+            if (!IsClientAlive(rpcParams.Receive.SenderClientId)) return;
             MatchPhase p = (MatchPhase)CurrentPhase.Value;
             if (p != MatchPhase.InMatch && p != MatchPhase.ExitCountdown) return;
 

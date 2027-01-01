@@ -45,9 +45,9 @@ namespace Backrooms.Unlisted.Multiplayer
         // Strictly RAM-only pre-allocated buffers (zero GC after init!)
         private readonly float[] _ring = new float[RingBufferSamples];
         private readonly float[] _workChunk = new float[CaptureSampleRate]; // max 1s pull buffer
-        private readonly byte[] _ulawScratch = new byte[TransmitSampleRate * 4];
         private readonly List<byte[]> _localCandidates = new List<byte[]>(3);
         private readonly List<CachedClip> _hostCache = new List<CachedClip>(6);
+        private readonly Dictionary<ulong, float> _hostLastUploadByClient = new Dictionary<ulong, float>(6);
 
         private string _micDevice;
         private AudioClip _micClip;
@@ -55,7 +55,6 @@ namespace Backrooms.Unlisted.Multiplayer
         private AudioSource _lureSource;
         private AudioLowPassFilter _lureLpf;
         private AudioHighPassFilter _lureHpf;
-        private Transform _listenerTf;
 
         private int _ringWritePos;
         private int _lastMicSamplePos;
@@ -88,7 +87,6 @@ namespace Backrooms.Unlisted.Multiplayer
 
         public void BindListener(Transform listener)
         {
-            _listenerTf = listener;
             UnlistedAudioOcclusion occ = _lureSource != null ? _lureSource.GetComponent<UnlistedAudioOcclusion>() : null;
             occ?.SetListener(listener);
         }
@@ -150,7 +148,7 @@ namespace Backrooms.Unlisted.Multiplayer
 
             Array.Clear(_ring, 0, _ring.Length);
             Array.Clear(_workChunk, 0, _workChunk.Length);
-            Array.Clear(_ulawScratch, 0, _ulawScratch.Length);
+            _hostLastUploadByClient.Clear();
 
             for (int i = 0; i < _localCandidates.Count; i++)
                 if (_localCandidates[i] != null) Array.Clear(_localCandidates[i], 0, _localCandidates[i].Length);
@@ -311,12 +309,16 @@ namespace Backrooms.Unlisted.Multiplayer
         private void OnHostReceivedClipMessage(ulong senderClientId, FastBufferReader reader)
         {
             if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsServer) return;
+            float now = Time.unscaledTime;
+            if (_hostLastUploadByClient.TryGetValue(senderClientId, out float lastAt) && (now - lastAt) < 10.0f)
+                return;
             if (!reader.TryBeginRead(5)) return;
 
             reader.ReadValueSafe(out byte slot);
             reader.ReadValueSafe(out int len);
-            if (len <= 0 || len > 40000) return;
+            if (len <= 0 || len > 40000 || !reader.TryBeginRead(len)) return;
 
+            _hostLastUploadByClient[senderClientId] = now;
             byte[] payload = new byte[len];
             reader.ReadBytesSafe(ref payload, len);
             HostCacheClip(senderClientId, slot, payload);

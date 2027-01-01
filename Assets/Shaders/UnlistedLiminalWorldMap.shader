@@ -6,6 +6,8 @@ Shader "Unlisted/LiminalWorldMap"
         [MainColor] _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
         _BumpMap ("Normal Map", 2D) = "bump" {}
         _BumpScale ("Normal Scale", Range(0, 2)) = 0.40
+        _MetallicGlossMap ("Metallic (R) Smoothness (A)", 2D) = "black" {}
+        _Metallic ("Metallic", Range(0, 1)) = 0.0
         _Smoothness ("Smoothness", Range(0, 1)) = 0.10
         _WallHeightRef ("Wall AO Height Ref", Float) = 4.65
         _UseVerticalAO ("Enable Contact AO", Range(0, 1)) = 1.0
@@ -37,6 +39,7 @@ Shader "Unlisted/LiminalWorldMap"
             #pragma fragment Frag
 
             #pragma multi_compile _ _NORMALMAP
+            #pragma multi_compile _ _METALLICGLOSSMAP
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _FORWARD_PLUS
 
@@ -47,6 +50,8 @@ Shader "Unlisted/LiminalWorldMap"
             SAMPLER(sampler_BaseMap);
             TEXTURE2D(_BumpMap);
             SAMPLER(sampler_BumpMap);
+            TEXTURE2D(_MetallicGlossMap);
+            SAMPLER(sampler_MetallicGlossMap);
 
             // Global continuous world-space 2-bounce lightmap generated per mapSeed (linear RGBA32, packed *0.5)
             TEXTURE2D(_LiminalLightMap);
@@ -56,6 +61,7 @@ Shader "Unlisted/LiminalWorldMap"
                 float4 _BaseMap_ST;
                 half4 _BaseColor;
                 half _BumpScale;
+                half _Metallic;
                 half _Smoothness;
                 float _WallHeightRef;
                 half _UseVerticalAO;
@@ -182,10 +188,25 @@ Shader "Unlisted/LiminalWorldMap"
                     bakedIrradiance += (half3)_LoneLightStrength.rgb * (half)atten * ndl * max(loneMode, 0.55h);
                 }
 
-                half3 color = albedo * bakedIrradiance;
+                half metallic = _Metallic;
+                half smoothness = _Smoothness;
+                #ifdef _METALLICGLOSSMAP
+                    half4 msSample = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, input.uv);
+                    metallic = saturate(msSample.r);
+                    smoothness = saturate(msSample.a);
+                #endif
 
-                // Dynamic BodyCam Flashlight + any real-time additional lights (per-pixel with normal map!)
+                half3 diffuseAlbedo = albedo * (1.0h - metallic * 0.72h);
+                half3 specTint = lerp(half3(0.04h, 0.04h, 0.04h), albedo, metallic);
+                half3 color = diffuseAlbedo * bakedIrradiance;
+
+                // Dynamic BodyCam Flashlight + any real-time additional lights (per-pixel with normal + MetallicSmooth!)
                 float3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                #ifdef _METALLICGLOSSMAP
+                    half ndotv = (half)saturate(dot(N, viewDirWS));
+                    half fresnel = pow(max(0.0001h, 1.0h - ndotv), 4.0h);
+                    color += specTint * bakedIrradiance * (smoothness * (0.28h + 0.55h * fresnel) + metallic * 0.35h);
+                #endif
                 #if defined(_ADDITIONAL_LIGHTS)
                     uint lightCount = GetAdditionalLightsCount();
                     for (uint li = 0u; li < lightCount; ++li)
@@ -193,12 +214,12 @@ Shader "Unlisted/LiminalWorldMap"
                         Light light = GetAdditionalLight(li, input.positionWS);
                         half3 lightColor = light.color * light.distanceAttenuation * light.shadowAttenuation;
                         half ndl = (half)saturate(dot(N, light.direction));
-                        half3 diffuse = albedo * lightColor * ndl;
+                        half3 diffuse = diffuseAlbedo * lightColor * ndl;
 
-                        half specPow = exp2(10.0h * _Smoothness + 1.0h);
+                        half specPow = exp2(10.0h * smoothness + 1.0h);
                         half3 H = normalize(light.direction + viewDirWS);
-                        half spec = pow((half)saturate(dot(N, H)), specPow) * (_Smoothness * 0.35h);
-                        color += diffuse + lightColor * spec;
+                        half spec = pow(max(0.0001h, (half)saturate(dot(N, H))), specPow) * (smoothness * (0.35h + 0.65h * metallic));
+                        color += diffuse + lightColor * lerp(half3(1.0h, 1.0h, 1.0h), specTint * 3.0h, metallic) * spec;
                     }
                 #endif
 
@@ -216,7 +237,7 @@ Shader "Unlisted/LiminalWorldMap"
             Tags { "LightMode" = "DepthOnly" }
             ZWrite On
             ColorMask R
-            Cull Back
+            Cull [_Cull]
 
             HLSLPROGRAM
             #pragma target 3.0

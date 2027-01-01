@@ -749,7 +749,6 @@ namespace Backrooms.Runtime.Level0
             if (IsExternalInputBlocked != null && IsExternalInputBlocked())
             {
                 _ui.ShowExitPrompt = false;
-                worldGenerator?.Tick(dt, _playerTf.position);
                 return;
             }
 

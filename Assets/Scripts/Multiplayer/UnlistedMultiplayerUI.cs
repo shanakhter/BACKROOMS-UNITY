@@ -47,16 +47,12 @@ namespace Backrooms.Unlisted.Multiplayer
         public bool LocalReady { get; set; }
 
         private TouchScreenKeyboard _kb;
+        private float _copiedToastTimer;
         private bool _stylesReady;
-        private Texture2D _texWhite;
-        private Texture2D _texStopBlue;
         private Texture2D _texMicOn;
         private Texture2D _texMicOff;
         private GUIStyle _titleStyle;
-        private GUIStyle _btnStyle;
-        private GUIStyle _btnActiveStyle;
         private GUIStyle _labelStyle;
-        private GUIStyle _codeStyle;
         private GUIStyle _subStyle;
 
         public void RenderOverlay(UnlistedSessionManager session, UnlistedMatchNetworkState netState, UnlistedVivoxProximity vivox)
@@ -133,7 +129,8 @@ namespace Backrooms.Unlisted.Multiplayer
 
             if (!string.IsNullOrEmpty(DisconnectNotice))
             {
-                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texStopBlue);
+                UnlistedUiSkin.ClearFrost();
+                UnlistedUiSkin.Shared.DrawStopBlueBackdrop(Screen.width, Screen.height);
                 DrawShadowed(new Rect(safeL, safeT + 120f * sc, 800f * sc, 56f * sc), DisconnectNotice, _titleStyle, ColPhosphor);
             }
         }
@@ -242,9 +239,15 @@ namespace Backrooms.Unlisted.Multiplayer
             float innerW = pw - pad * 2f;
             float y = py + 24f * sc;
 
+            if (Event.current != null && Event.current.type == EventType.Repaint && _copiedToastTimer > 0f)
+                _copiedToastTimer = Mathf.Max(0f, _copiedToastTimer - Time.unscaledDeltaTime);
             DrawShadowed(new Rect(px + pad, y, 520f * sc, 48f * sc), "SQUAD LOBBY (2-6P)", _titleStyle, ColPhosphor);
-            if (GUI.Button(new Rect(px + pw - pad - 360f * sc, y, 360f * sc, 50f * sc), $"ROOM CODE: {code}", skin.BtnAmberOutlineStyle))
+            string codeBtnLabel = _copiedToastTimer > 0f ? "COPIED!" : $"ROOM CODE: {code}";
+            if (GUI.Button(new Rect(px + pw - pad - 360f * sc, y, 360f * sc, 50f * sc), codeBtnLabel, skin.BtnAmberOutlineStyle))
+            {
                 GUIUtility.systemCopyBuffer = code;
+                _copiedToastTimer = 1.6f;
+            }
             y += 62f * sc;
 
             // Segmented mode bar (SEPARATED | MIMIC | BLACKOUT)
@@ -391,14 +394,6 @@ namespace Backrooms.Unlisted.Multiplayer
                 OnLeaveLobbyRequested?.Invoke();
         }
 
-        private void DrawShade(float width, float height)
-        {
-            Color prev = GUI.color;
-            GUI.color = new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.78f);
-            GUI.DrawTexture(new Rect(0f, 0f, width, height), _texWhite);
-            GUI.color = prev;
-        }
-
         private void DrawShadowed(Rect r, string text, GUIStyle style, Color fg)
         {
             Color prev = style.normal.textColor;
@@ -413,42 +408,20 @@ namespace Backrooms.Unlisted.Multiplayer
         {
             if (_stylesReady) return;
             _stylesReady = true;
-            _texWhite = MakeSolid(Color.white);
-            _texStopBlue = MakeSolid(ColStopBlue);
             _texMicOn = Resources.Load<Texture2D>("UI/Hi8/mic_on");
             _texMicOff = Resources.Load<Texture2D>("UI/Hi8/mic_off");
 
             _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-            _codeStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _labelStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
             _subStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-
-            _btnStyle = new GUIStyle(GUI.skin.box) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(16, 12, 0, 0) };
-            _btnStyle.normal.background = MakeSolid(new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.65f));
-            _btnStyle.normal.textColor = ColPhosphor;
-
-            _btnActiveStyle = new GUIStyle(_btnStyle);
-            _btnActiveStyle.normal.background = MakeSolid(new Color(ColAmber.r, ColAmber.g, ColAmber.b, 0.42f));
-            _btnActiveStyle.normal.textColor = ColPhosphor;
         }
 
         private void ScaleFonts(float sc)
         {
             UnlistedUiSkin.Shared.ApplyScale(sc);
             _titleStyle.fontSize = Mathf.RoundToInt(34f * sc);
-            _codeStyle.fontSize = Mathf.RoundToInt(38f * sc);
             _labelStyle.fontSize = Mathf.RoundToInt(22f * sc);
             _subStyle.fontSize = Mathf.RoundToInt(18f * sc);
-            _btnStyle.fontSize = Mathf.RoundToInt(19f * sc);
-            _btnActiveStyle.fontSize = Mathf.RoundToInt(19f * sc);
-        }
-
-        private static Texture2D MakeSolid(Color c)
-        {
-            Texture2D t = new Texture2D(1, 1);
-            t.SetPixel(0, 0, c);
-            t.Apply();
-            return t;
         }
     }
 }

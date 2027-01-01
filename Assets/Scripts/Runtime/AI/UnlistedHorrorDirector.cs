@@ -53,6 +53,7 @@ namespace Backrooms.Runtime.AI
         private float _phaseTimer;
         private NavMeshPath _pathCache;
         private float _stuckRelocateTimer;
+        private readonly RaycastHit[] _losBuf = new RaycastHit[8];
 
         private void Awake()
         {
@@ -212,9 +213,9 @@ namespace Backrooms.Runtime.AI
                 if (flatDist < minDist)
                     continue;
 
-                // Prefer behind camera OR obstructed by solid wall
+                // Prefer behind camera OR obstructed by solid wall (skip player CharacterController capsules!)
                 bool behind = Vector3.Dot(pFwd, toCandidate.normalized) < 0.25f;
-                bool occluded = Physics.Linecast(pPos + Vector3.up * 1.4f, hit.position + Vector3.up * 1.4f, ~0, QueryTriggerInteraction.Ignore);
+                bool occluded = HasSolidWallBetween(pPos + Vector3.up * 1.4f, hit.position + Vector3.up * 1.4f);
                 if (!behind && !occluded)
                     continue;
 
@@ -229,6 +230,21 @@ namespace Backrooms.Runtime.AI
             return false;
         }
 
+        private bool HasSolidWallBetween(Vector3 from, Vector3 to)
+        {
+            Vector3 d = to - from;
+            float dist = d.magnitude;
+            if (dist < 0.1f) return false;
+            int hits = Physics.RaycastNonAlloc(from, d / dist, _losBuf, dist, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < hits; i++)
+            {
+                Collider col = _losBuf[i].collider;
+                if (col == null || col is CharacterController) continue;
+                return true;
+            }
+            return false;
+        }
+
         private void Update()
         {
             if (!IsActiveMode || playerTransform == null)
@@ -237,7 +253,7 @@ namespace Backrooms.Runtime.AI
                 return;
             }
 
-            float dt = Time.deltaTime;
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (dt <= 0f)
                 return;
 

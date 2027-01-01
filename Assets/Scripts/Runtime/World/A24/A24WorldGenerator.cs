@@ -296,7 +296,12 @@ namespace Backrooms.Runtime.World.A24
             float vol = _loneOnlyMode > 0.5f ? 0.03f : (deepOutage ? 0.06f : 0.19f);
             for (int i = 0; i < _humSources.Count; i++)
             {
-                if (_humSources[i] != null) { _humSources[i].pitch = pitch; _humSources[i].volume = vol; }
+                AudioSource src = _humSources[i];
+                if (src == null) continue;
+                src.pitch = pitch;
+                src.volume = vol;
+                UnlistedAudioOcclusion occ = src.GetComponent<UnlistedAudioOcclusion>();
+                if (occ != null) occ.SetBaseVolume(vol);
             }
         }
 
@@ -360,6 +365,13 @@ namespace Backrooms.Runtime.World.A24
 
             if (_built != null && _built.Root != null)
             {
+                // Destroy dynamically generated runtime meshes so retries / new depths never leak VRAM!
+                MeshFilter[] mfs = _built.Root.GetComponentsInChildren<MeshFilter>(true);
+                for (int i = 0; i < mfs.Length; i++)
+                {
+                    if (mfs[i] != null && mfs[i].sharedMesh != null)
+                        Destroy(mfs[i].sharedMesh);
+                }
                 Destroy(_built.Root);
             }
             _built = null;

@@ -248,7 +248,14 @@ namespace Backrooms.Editor
                     Assert(!src.Contains("using TMPro"), $"Zero-uGUI violation: TMPro found in {file}!");
                 }
             }
-            Debug.Log("[T-109][SecurityAudit] PASSED | 0 SetVivoxCredentials | 0 uGUI/TMPro | 0 token keys.");
+            string manifestPath = "Assets/Plugins/Android/AndroidManifest.xml";
+            if (File.Exists(manifestPath))
+            {
+                string am = File.ReadAllText(manifestPath);
+                Assert(am.Contains("android:allowBackup=\"false\""), "Security violation: AndroidManifest must set allowBackup=false!");
+                Assert(am.Contains("UnlistedApkProvider") && am.Contains("android:exported=\"false\""), "Security violation: UnlistedApkProvider must be exported=false!");
+            }
+            Debug.Log("[T-109][SecurityAudit] PASSED | 0 SetVivoxCredentials | 0 uGUI/TMPro | 0 token keys | AndroidManifest locked.");
         }
 
         private static void Assert(bool condition, string message)

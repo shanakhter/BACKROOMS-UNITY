@@ -97,7 +97,7 @@ namespace Backrooms.Runtime.Audio
             for (int i = 0; i < hits; i++)
             {
                 Collider col = _hitBuffer[i].collider;
-                if (col == null) continue;
+                if (col == null || col is CharacterController) continue;
                 Transform ht = col.transform;
                 if (ht == _listenerTf || ht.IsChildOf(_listenerTf) || _listenerTf.IsChildOf(ht))
                     continue;
