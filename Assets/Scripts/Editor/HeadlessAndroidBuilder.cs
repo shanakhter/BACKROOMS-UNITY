@@ -944,6 +944,8 @@ namespace Backrooms.Editor
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 });
 
+            ConfigureReleaseKeystore();
+
             PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.Android, out string[] defines);
             var list = new List<string>(defines ?? Array.Empty<string>());
             if (!list.Contains("STEAMAUDIO_ENABLED"))
@@ -1254,6 +1256,41 @@ namespace Backrooms.Editor
                 if (c != null) list.Add(c);
             }
             return list.ToArray();
+        }
+
+        private static void ConfigureReleaseKeystore()
+        {
+            string ksName = GetArg("-androidKeystoreName", string.Empty);
+            string ksPass = GetArg("-androidKeystorePass", GetArg("-androidKeystorePassword", string.Empty));
+            string kaName = GetArg("-androidKeyaliasName", GetArg("-androidKeyAlias", string.Empty));
+            string kaPass = GetArg("-androidKeyaliasPass", GetArg("-androidKeyAliasPassword", string.Empty));
+            bool isCi = string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase);
+
+            if (string.IsNullOrEmpty(ksName))
+            {
+                if (isCi)
+                    throw new Exception("[Updater][Signing] Missing -androidKeystoreName on CI! Refusing to emit an unsigned/debug APK.");
+                Debug.Log("[Updater][Signing] Local build without -androidKeystoreName; leaving default keystore.");
+                return;
+            }
+
+            string ksFull = Path.IsPathRooted(ksName) ? ksName : Path.GetFullPath(ksName);
+            if (!File.Exists(ksFull))
+            {
+                string cwdCandidate = Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(ksName));
+                if (File.Exists(cwdCandidate)) ksFull = cwdCandidate;
+            }
+
+            if (!File.Exists(ksFull) || string.IsNullOrEmpty(ksPass) || string.IsNullOrEmpty(kaName) || string.IsNullOrEmpty(kaPass))
+                throw new Exception($"[Updater][Signing] Incomplete release keystore args (fileExists={File.Exists(ksFull)}, hasKsPass={!string.IsNullOrEmpty(ksPass)}, hasAlias={!string.IsNullOrEmpty(kaName)}, hasAliasPass={!string.IsNullOrEmpty(kaPass)}).");
+
+            // Never log passwords or alias secrets!
+            PlayerSettings.Android.useCustomKeystore = true;
+            PlayerSettings.Android.keystoreName = ksFull;
+            PlayerSettings.Android.keystorePass = ksPass;
+            PlayerSettings.Android.keyaliasName = kaName;
+            PlayerSettings.Android.keyaliasPass = kaPass;
+            Debug.Log($"[Updater][Signing] Custom release keystore ENABLED (size={new FileInfo(ksFull).Length} B).");
         }
 
         private static string GetArg(string flag, string fallback)
