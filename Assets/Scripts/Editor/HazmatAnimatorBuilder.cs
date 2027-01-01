@@ -154,7 +154,15 @@ namespace Backrooms.Editor
             if (rigRoot == null) return null;
             Directory.CreateDirectory(OutDir);
 
+            // CRITICAL PHASE-6 FIX: Force Blender Rigify A-pose (~45 deg arms down) into a mathematically pure
+            // Unity horizontal T-pose (+-X arms, -Y legs) BEFORE building HumanDescription so Mobility Pro's
+            // T-pose SK_Mannequin clips stop pulling arms into the ribs ("banana shrug")!
             Transform[] allTf = rigRoot.GetComponentsInChildren<Transform>(true);
+            Quaternion[] savedLocalRots = new Quaternion[allTf.Length];
+            for (int i = 0; i < allTf.Length; i++) savedLocalRots[i] = allTf[i].localRotation;
+
+            ForceHumanTPose(rigRoot, allTf);
+
             HashSet<string> usedNames = new HashSet<string>(StringComparer.Ordinal);
             List<SkeletonBone> skelList = new List<SkeletonBone>(allTf.Length);
             Dictionary<string, Transform> tfByName = new Dictionary<string, Transform>(allTf.Length, StringComparer.OrdinalIgnoreCase);
@@ -175,18 +183,21 @@ namespace Backrooms.Editor
                     tfByName[t.name] = t;
             }
 
-            // First try full 51-bone Humanoid mapping (incl. UpperChest + Toes + 30 fingers); fall back to core 19 if needed.
+            // First try full 52-bone Humanoid mapping (incl. UpperChest + Toes + 30 fingers); fall back to core 19 if needed.
             Avatar av = TryBuildAvatar(rigRoot, skelList.ToArray(), tfByName, true, out mappedCount);
             if (av == null || !av.isValid || !av.isHuman)
             {
-                Debug.LogWarning("[Phase-5f][Hazmat] Full 51-bone Humanoid Avatar invalid; retrying core 19 bones...");
+                Debug.LogWarning("[Phase-6][Hazmat] Full 52-bone Humanoid Avatar invalid; retrying core 19 bones...");
                 if (av != null) UnityEngine.Object.DestroyImmediate(av);
                 av = TryBuildAvatar(rigRoot, skelList.ToArray(), tfByName, false, out mappedCount);
             }
 
+            // Restore original local rotations on the prefab instance (Avatar stores the clean T-pose reference permanently!)
+            for (int i = 0; i < allTf.Length; i++) allTf[i].localRotation = savedLocalRots[i];
+
             if (av == null || !av.isValid || !av.isHuman)
             {
-                Debug.LogWarning($"[Phase-5f][Hazmat] Could not build valid Humanoid Avatar for '{rigRoot.name}' (valid={av != null && av.isValid}, human={av != null && av.isHuman}).");
+                Debug.LogWarning($"[Phase-6][Hazmat] Could not build valid Humanoid Avatar for '{rigRoot.name}' (valid={av != null && av.isValid}, human={av != null && av.isHuman}).");
                 if (av != null) UnityEngine.Object.DestroyImmediate(av);
                 return null;
             }
@@ -196,8 +207,57 @@ namespace Backrooms.Editor
             if (existing != null) AssetDatabase.DeleteAsset(assetSavePath);
             AssetDatabase.CreateAsset(av, assetSavePath);
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Phase-5f][Hazmat] Built Humanoid Avatar '{assetSavePath}' | valid={av.isValid} human={av.isHuman} mapped={mappedCount}");
+            Debug.Log($"[Phase-6][Hazmat] Built T-posed Humanoid Avatar '{assetSavePath}' | valid={av.isValid} human={av.isHuman} mapped={mappedCount}");
             return AssetDatabase.LoadAssetAtPath<Avatar>(assetSavePath);
+        }
+
+        private static void ForceHumanTPose(GameObject rigRoot, Transform[] allTf)
+        {
+            Transform Find(string n)
+            {
+                for (int i = 0; i < allTf.Length; i++)
+                    if (string.Equals(allTf[i].name, n, StringComparison.OrdinalIgnoreCase)) return allTf[i];
+                return null;
+            }
+
+            Transform uaL = Find("upper_arm.L"), faL = Find("forearm.L"), hL = Find("hand.L");
+            Transform uaR = Find("upper_arm.R"), faR = Find("forearm.R"), hR = Find("hand.R");
+            Transform thL = Find("thigh.L"), shL = Find("shin.L"), ftL = Find("foot.L");
+            Transform thR = Find("thigh.R"), shR = Find("shin.R"), ftR = Find("foot.R");
+            if (uaL == null || uaR == null) return;
+
+            // Measure TRUE horizontal left/right axis directly from upper_arm positions (zero handedness guesswork!)
+            Vector3 lr = uaR.position - uaL.position;
+            lr.y = 0f;
+            if (lr.sqrMagnitude < 0.0001f) lr = rigRoot.transform.right;
+            Vector3 toRight = lr.normalized;
+            Vector3 toLeft = -toRight;
+
+            Vector3 preArmL = faL != null ? (faL.position - uaL.position).normalized : Vector3.zero;
+            Vector3 preArmR = faR != null ? (faR.position - uaR.position).normalized : Vector3.zero;
+
+            // Straighten arms horizontally outward (true T-pose!) and legs straight downward (-Y)
+            AlignBoneToward(uaL, faL, toLeft);
+            AlignBoneToward(faL, hL, toLeft);
+            AlignBoneToward(uaR, faR, toRight);
+            AlignBoneToward(faR, hR, toRight);
+            AlignBoneToward(thL, shL, Vector3.down);
+            AlignBoneToward(shL, ftL, Vector3.down);
+            AlignBoneToward(thR, shR, Vector3.down);
+            AlignBoneToward(shR, ftR, Vector3.down);
+
+            Vector3 postArmL = faL != null ? (faL.position - uaL.position).normalized : Vector3.zero;
+            Vector3 postArmR = faR != null ? (faR.position - uaR.position).normalized : Vector3.zero;
+            Debug.Log($"[Phase-6][TPose] '{rigRoot.name}' preL={preArmL} postL={postArmL} | preR={preArmR} postR={postArmR}");
+        }
+
+        private static void AlignBoneToward(Transform bone, Transform child, Vector3 worldTargetDir)
+        {
+            if (bone == null || child == null) return;
+            Vector3 curDir = child.position - bone.position;
+            if (curDir.sqrMagnitude < 0.00001f) return;
+            Quaternion delta = Quaternion.FromToRotation(curDir.normalized, worldTargetDir.normalized);
+            bone.rotation = delta * bone.rotation;
         }
 
         private static Avatar TryBuildAvatar(GameObject rigRoot, SkeletonBone[] skel, Dictionary<string, Transform> tfByName, bool includeOptional, out int mappedCount)

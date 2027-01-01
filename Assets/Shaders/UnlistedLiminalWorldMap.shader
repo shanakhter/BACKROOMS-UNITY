@@ -162,9 +162,11 @@ Shader "Unlisted/LiminalWorldMap"
                 }
 
                 // Dynamic BLACKOUT rolling bands (0 ms GPU cost!)
+                // Warm minimum bounce floor kills dead #000000 corner voids in lit halls while keeping BLACKOUT bands & Wave 5 pitch-black!
                 half rowMask = SampleBlackoutRowMask(input.positionWS.z);
                 half loneMode = (half)_LoneLightParams.w;
-                half3 bakedIrradiance = gi * max(0.0h, _LiminalLightScale) * contactAo * rowMask * (1.0h - loneMode);
+                half3 giFloor = half3(0.11h, 0.105h, 0.082h);
+                half3 bakedIrradiance = max(gi * max(0.0h, _LiminalLightScale), giFloor) * contactAo * rowMask * (1.0h - loneMode);
 
                 // Wave 5 climax / lone flickering exit square light over concrete Old_white_wooden_door
                 float3 toExitL = _LoneLightParams.xyz - input.positionWS;

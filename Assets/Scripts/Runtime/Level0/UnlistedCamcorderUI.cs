@@ -37,6 +37,12 @@ namespace Backrooms.Runtime.Level0
         public const string PrefsCameraShakeKey = "Unlisted_Set_Shake";
         public const string PrefsFovKey = "Unlisted_Set_FOV";
         public const string PrefsQualityKey = "Unlisted_Set_GFX";
+        public const string PrefsSensitivityKey = "Unlisted_Set_Sens";
+        public const string PrefsMasterVolKey = "Unlisted_Set_MVol";
+        public const string PrefsVoiceVolKey = "Unlisted_Set_VVol";
+        public const string PrefsFpsCapKey = "Unlisted_Set_FPS";
+        public const string PrefsInvertYKey = "Unlisted_Set_InvY";
+        public const string PrefsHudLargeKey = "Unlisted_Set_HudLg";
         public const string PrefsBestEndlessKey = "Unlisted_Best_Endless_Sec";
         public const string PrefsBestBlackoutKey = "Unlisted_Best_Blackout_Sec";
         public const string PrefsBestDepthKey = "Unlisted_Best_Depth";
@@ -60,6 +66,13 @@ namespace Backrooms.Runtime.Level0
         public event Action<bool> OnReduceFlickerChanged;
         public event Action<bool> OnCameraShakeChanged;
         public event Action<float> OnFovChanged;
+        public event Action<float> OnSensitivityChanged;
+        public event Action<float> OnMasterVolumeChanged;
+        public event Action<float> OnVoiceVolumeChanged;
+        public event Action<int> OnFpsCapChanged;
+        public event Action<bool> OnInvertYChanged;
+        public event Action<bool> OnHudLargeChanged;
+        public event Action OnCheckUpdateRequested;
         public event Action<bool> OnDevOverlayChanged;
         public event Action OnTorchPressed;
         public event Action OnExitDoorPressed;
@@ -78,7 +91,15 @@ namespace Backrooms.Runtime.Level0
         public bool DevOverlayEnabled = false;
         public int QualityPresetIndex = 0;
         public float CurrentFov = 70f;
+        public float SensitivityScale = 1.0f;
+        public float MasterVolume = 0.85f;
+        public float VoiceVolume = 1.0f;
+        public int FpsLimit = 60;
+        public bool InvertY = false;
+        public bool HudLarge = false;
+        public string InstalledVersionLabel = "v0.5.61";
         public float Battery01 = 1f;
+        private int _settingsTab; // 0 = GRAPHICS, 1 = CONTROLS & AUDIO
         public float RunElapsedSeconds;
         public float BestEndlessSeconds;
         public float BestBlackoutSeconds;
@@ -149,9 +170,9 @@ namespace Backrooms.Runtime.Level0
         private Texture2D _texCrouchIcon;
         private Texture2D _texSprintIcon;
         private Texture2D _texExitIcon;
-        private Texture2D _texBracketsIcon;
         private GUIStyle _menuBareStyle;
         private GUIStyle _menuAmberStyle;
+        private GUIStyle _stopTitleStyle;
 
         private GUIStyle _titleStyle;
         private GUIStyle _subHeaderStyle;
@@ -171,6 +192,12 @@ namespace Backrooms.Runtime.Level0
             ReduceFlickerEnabled = PlayerPrefs.GetInt(PrefsReduceFlickerKey, 0) == 1;
             CameraShakeEnabled = PlayerPrefs.GetInt(PrefsCameraShakeKey, 1) == 1;
             CurrentFov = Mathf.Clamp(PlayerPrefs.GetFloat(PrefsFovKey, 70f), 64f, 75f);
+            SensitivityScale = Mathf.Clamp(PlayerPrefs.GetFloat(PrefsSensitivityKey, 1.0f), 0.5f, 2.0f);
+            MasterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsMasterVolKey, 0.85f));
+            VoiceVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsVoiceVolKey, 1.0f));
+            FpsLimit = PlayerPrefs.GetInt(PrefsFpsCapKey, 60) == 30 ? 30 : 60;
+            InvertY = PlayerPrefs.GetInt(PrefsInvertYKey, 0) == 1;
+            HudLarge = PlayerPrefs.GetInt(PrefsHudLargeKey, 0) == 1;
             BestEndlessSeconds = PlayerPrefs.GetFloat(PrefsBestEndlessKey, 0f);
             BestBlackoutSeconds = PlayerPrefs.GetFloat(PrefsBestBlackoutKey, 0f);
             BestDepth = Mathf.Max(1, PlayerPrefs.GetInt(PrefsBestDepthKey, 1));
@@ -319,7 +346,7 @@ namespace Backrooms.Runtime.Level0
             float halfW = Mathf.Max(1f, Screen.width) * 0.5f;
             float minDim = Mathf.Min(Mathf.Max(1f, Screen.width), Mathf.Max(1f, Screen.height));
             float deadZonePx = minDim / 100f;
-            float lookScale = 400f / 1200f;
+            float lookScale = (400f / 1200f) * SensitivityScale;
 
             if (UnityEngine.Input.touchCount == 0)
             {
@@ -448,15 +475,17 @@ namespace Backrooms.Runtime.Level0
             _safeTop = Mathf.Max((h - sa.yMax) + 12f, marginY);
             _safeBottom = Mathf.Min((h - sa.yMin) - 12f, h - marginY);
 
-            float bw = Mathf.Max(118f * _uiScale, _minTapPx * 1.45f);
-            float bh = _minTapPx;
+            float sizeBoost = HudLarge ? 1.22f : 1.0f;
+            float bw = Mathf.Max(82f * _uiScale * sizeBoost, _minTapPx * 1.18f * sizeBoost);
+            float bh = Mathf.Max(78f * _uiScale * sizeBoost, _minTapPx * 1.12f * sizeBoost);
             float gap = 12f * _uiScale;
 
-            _pauseBtnRect = new Rect(_safeRight - bh, _safeTop, bh, bh);
-            _torchBtnRect = new Rect(_safeRight - bw, _safeBottom - bh * 2f - gap, bw, bh);
-            _crouchBtnRect = new Rect(_safeRight - bw * 2f - gap, _safeBottom - bh, bw, bh);
+            _pauseBtnRect = new Rect(_safeRight - 52f * _uiScale, _safeTop - 4f * _uiScale, 52f * _uiScale, 52f * _uiScale);
+            // Exact triangle action cluster from approved gameplay HUD screenshot: TORCH stacked above CROUCH + SPRINT!
             _sprintBtnRect = new Rect(_safeRight - bw, _safeBottom - bh, bw, bh);
-            _exitUseBtnRect = new Rect(w * 0.5f - bw * 0.72f, h * 0.62f, bw * 1.44f, bh);
+            _crouchBtnRect = new Rect(_safeRight - bw * 2f - gap, _safeBottom - bh, bw, bh);
+            _torchBtnRect = new Rect(_safeRight - bw, _safeBottom - bh * 2f - gap, bw, bh);
+            _exitUseBtnRect = new Rect(w * 0.5f - bw * 1.1f, h * 0.62f, bw * 2.2f, _minTapPx);
         }
 
         public void Render()
@@ -512,27 +541,34 @@ namespace Backrooms.Runtime.Level0
 
         private void DrawMainMenu()
         {
-            // Clean A24 mockup look: bare crisp phosphor-white VCR text + subtle amber bar on active item (zero bulky dark sheet!)
+            // Exact match to approved Main Menu screenshot: zero dark box panel, solid edge-flush amber tab + smooth horizontal fade!
+            UnlistedUiSkin.ClearFrost();
             DrawTopVcrBar();
 
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
             float x = _safeLeft;
-            float y = _safeTop + 72f * _uiScale;
-            float colW = Mathf.Min(360f * _uiScale, Screen.width * 0.30f);
-            float bh = Mathf.Max(_minTapPx * 0.88f, 48f * _uiScale);
+            float y = _safeTop + 76f * _uiScale;
+            float colW = Mathf.Min(390f * _uiScale, Screen.width * 0.31f);
+            float bh = Mathf.Max(_minTapPx * 0.86f, 46f * _uiScale);
             float gap = 8f * _uiScale;
 
-            DrawShadowedLabel(new Rect(x, y, colW + 220f, 68f * _uiScale), "BACKROOMS:\nUNLISTED", _titleStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(x, y, colW + 240f, 76f * _uiScale), "BACKROOMS:\nUNLISTED", _titleStyle, ColPhosphor);
             y += 108f * _uiScale;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
+            // Left-edge solid amber notch + smooth horizontal fading amber bar strictly on SINGLEPLAYER
+            if (GUI.Button(new Rect(0f, y, x + colW, bh), GUIContent.none, GUIStyle.none))
                 Mode = UiMode.SingleplayerMenu;
-            GUI.Box(new Rect(x - 10f * _uiScale, y + 4f * _uiScale, colW + 10f * _uiScale, bh - 8f * _uiScale), GUIContent.none, _menuAmberStyle);
-            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "SINGLEPLAYER", _menuBareStyle, ColPhosphor);
+            GUI.DrawTexture(new Rect(0f, y + 3f * _uiScale, x + colW, bh - 6f * _uiScale), skin.MenuAmberGrad);
+            Color prev = GUI.color;
+            GUI.color = UnlistedUiSkin.ColAmberBright;
+            GUI.DrawTexture(new Rect(0f, y + 3f * _uiScale, Mathf.Max(14f, x * 0.22f), bh - 6f * _uiScale), skin.White);
+            GUI.color = prev;
+            DrawShadowedLabel(new Rect(x + 4f * _uiScale, y, colW, bh), "SINGLEPLAYER", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
             if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
                 OnOpenMultiplayerRequested?.Invoke();
-            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "MULTIPLAYER", _menuBareStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(x + 4f * _uiScale, y, colW, bh), "MULTIPLAYER", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
             if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
@@ -540,174 +576,238 @@ namespace Backrooms.Runtime.Level0
                 _settingsReturnMode = UiMode.MainMenu;
                 Mode = UiMode.SettingsMenu;
             }
-            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "SETTINGS", _menuBareStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(x + 4f * _uiScale, y, colW, bh), "SETTINGS", _menuBareStyle, ColPhosphor);
             y += bh + gap;
 
             if (GUI.Button(new Rect(x, y, colW, bh), GUIContent.none, GUIStyle.none))
                 Application.Quit();
-            DrawShadowedLabel(new Rect(x + 8f * _uiScale, y, colW, bh), "EXIT", _menuBareStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(x + 4f * _uiScale, y, colW, bh), "EXIT", _menuBareStyle, ColPhosphor);
         }
 
         private void DrawSingleplayerMenu()
         {
+            // Exact match to approved Singleplayer screenshot: left 48% real liquid-glass blur, right 52% crisp live hallway!
+            float splitW = Screen.width * 0.48f;
+            UnlistedUiSkin.RequestFrost(new Rect(0f, 0f, splitW, Screen.height), 0f, 0.56f, 1.35f);
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
             Color prev = GUI.color;
-            GUI.color = new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.56f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width * 0.48f, Screen.height), _texWhite);
+            GUI.color = new Color(0.055f, 0.052f, 0.042f, 0.46f);
+            GUI.DrawTexture(new Rect(0f, 0f, splitW, Screen.height), skin.White);
             GUI.color = prev;
 
-            DrawTopVcrBar();
-
-            float x = _safeLeft;
+            float x = _safeLeft * 0.72f;
+            float colW = splitW - x * 1.8f;
             float y = _safeTop + 72f * _uiScale;
-            float colW = Mathf.Min(500f * _uiScale, Screen.width * 0.40f);
-            float bh = _minTapPx * 1.18f;
-            float gap = 12f * _uiScale;
+            float bh = Mathf.Max(_minTapPx * 1.48f, 84f * _uiScale);
+            float gap = 16f * _uiScale;
 
-            DrawShadowedLabel(new Rect(x, y, colW, 38f * _uiScale), "SINGLEPLAYER", _titleStyle, ColPhosphor);
-            y += 52f * _uiScale;
+            DrawShadowedLabel(new Rect(x, y, colW, 42f * _uiScale), "SINGLEPLAYER", _titleStyle, ColPhosphor);
+            y += 62f * _uiScale;
 
-            DrawModeButton(new Rect(x, y, colW, bh), "ENDLESS",
-                BestEndlessSeconds > 0f ? "SURVIVAL · BEST " + FormatTime(BestEndlessSeconds) : "SURVIVAL · LIGHT & SOUND",
-                true, () => OnStartModeRequested?.Invoke(GamePlayMode.Endless));
+            string endlessSub = BestEndlessSeconds > 0f
+                ? $"SURVIVAL  ·  BEST {FormatTime(BestEndlessSeconds)}  ·  DEPTH {BestDepth:00}"
+                : "SURVIVAL  ·  LIGHT & SOUND";
+            DrawModeButton(new Rect(x, y, colW, bh), "ENDLESS", endlessSub, true, () => OnStartModeRequested?.Invoke(GamePlayMode.Endless));
             y += bh + gap;
 
-            DrawModeButton(new Rect(x, y, colW, bh), "BLACKOUT",
-                BestBlackoutSeconds > 0f ? "POWER OUTAGES · BEST " + FormatTime(BestBlackoutSeconds) : "ROLLING POWER OUTAGES",
-                false, () => OnStartModeRequested?.Invoke(GamePlayMode.Blackout));
+            string blackoutSub = BestBlackoutSeconds > 0f
+                ? $"ROLLING POWER OUTAGES  ·  BEST {FormatTime(BestBlackoutSeconds)}"
+                : "ROLLING POWER OUTAGES  ·  5 WAVES";
+            DrawModeButton(new Rect(x, y, colW, bh), "BLACKOUT", blackoutSub, false, () => OnStartModeRequested?.Invoke(GamePlayMode.Blackout));
             y += bh + gap;
 
-            DrawModeButton(new Rect(x, y, colW, bh), "EXPLORE",
-                "PURE LIMINAL · NO MONSTERS · INFINITE TORCH",
-                false, () => OnStartModeRequested?.Invoke(GamePlayMode.Explore));
-            y += bh + gap + 4f * _uiScale;
+            DrawModeButton(new Rect(x, y, colW, bh), "EXPLORE", "PURE LIMINAL  ·  NO MONSTERS  ·  INFINITE TORCH", false, () => OnStartModeRequested?.Invoke(GamePlayMode.Explore));
 
-            if (GUI.Button(new Rect(x, y, colW * 0.55f, _minTapPx), "◄  BACK", _menuBtnStyle))
+            Rect backR = new Rect(x, _safeBottom - _minTapPx * 0.92f, 152f * _uiScale, _minTapPx * 0.92f);
+            if (GUI.Button(backR, "◄  BACK", skin.BtnDarkStyle))
                 Mode = UiMode.MainMenu;
         }
 
         private void DrawMultiplayerMenu()
         {
-            Color prev = GUI.color;
-            GUI.color = new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.58f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width * 0.52f, Screen.height), _texWhite);
-            GUI.color = prev;
-
-            DrawTopVcrBar();
-
-            float x = _safeLeft;
-            float y = _safeTop + 72f * _uiScale;
-            float colW = Mathf.Min(560f * _uiScale, Screen.width * 0.44f);
-            float bh = _minTapPx * 1.18f;
-            float gap = 12f * _uiScale;
-
-            DrawShadowedLabel(new Rect(x, y, colW, 38f * _uiScale), "MULTIPLAYER  (2-6P)", _titleStyle, ColPhosphor);
-            y += 52f * _uiScale;
-
-            DrawModeCardReadOnly(new Rect(x, y, colW, bh), "SEPARATED   [PHASE 5]", "SPAWN ALONE · REUNITE BY VOICE & TORCH");
-            y += bh + gap;
-            DrawModeCardReadOnly(new Rect(x, y, colW, bh), "MIMIC   [PHASE 5]", "REAL TEAMMATE VOICE ECHOES IN THE DARK");
-            y += bh + gap;
-            DrawModeCardReadOnly(new Rect(x, y, colW, bh), "BLACKOUT   [PHASE 5]", "SQUAD SURVIVAL · ROLLING POWER OUTAGES");
-            y += bh + gap + 4f * _uiScale;
-
-            if (GUI.Button(new Rect(x, y, colW * 0.55f, _minTapPx), "◄  BACK", _menuBtnStyle))
-                Mode = UiMode.MainMenu;
+            UnlistedUiSkin.ClearFrost();
+            DrawSingleplayerMenu();
         }
 
         private void DrawModeButton(Rect r, string title, string subtitle, bool primary, Action onClick)
         {
-            if (GUI.Button(r, GUIContent.none, primary ? _menuBtnActiveStyle : _menuBtnStyle))
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            if (GUI.Button(r, GUIContent.none, primary ? skin.BoxAmberCard : skin.BoxDarkCard))
                 onClick?.Invoke();
-            DrawShadowedLabel(new Rect(r.x + 18f * _uiScale, r.y + 8f * _uiScale, r.width - 32f * _uiScale, 28f * _uiScale), title, _menuBtnStyle, ColPhosphor);
-            DrawShadowedLabel(new Rect(r.x + 18f * _uiScale, r.y + r.height * 0.52f, r.width - 32f * _uiScale, 22f * _uiScale), subtitle, _menuCardSubStyle, ColDimWhite);
-        }
-
-        private void DrawModeCardReadOnly(Rect r, string title, string subtitle)
-        {
-            GUI.Box(r, GUIContent.none, _menuBtnStyle);
-            DrawShadowedLabel(new Rect(r.x + 18f * _uiScale, r.y + 8f * _uiScale, r.width - 32f * _uiScale, 28f * _uiScale), title, _menuBtnStyle, ColDimWhite);
-            DrawShadowedLabel(new Rect(r.x + 18f * _uiScale, r.y + r.height * 0.52f, r.width - 32f * _uiScale, 22f * _uiScale), subtitle, _menuCardSubStyle, ColDimWhite);
+            DrawShadowedLabel(new Rect(r.x + 22f * _uiScale, r.y + r.height * 0.14f, r.width - 36f * _uiScale, r.height * 0.40f), title, _menuBareStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(r.x + 22f * _uiScale, r.y + r.height * 0.56f, r.width - 36f * _uiScale, r.height * 0.30f), subtitle, _menuCardSubStyle, ColDimWhite);
         }
 
         private void DrawSettingsMenu()
         {
-            float pw = Mathf.Min(920f * _uiScale, _safeRight - _safeLeft);
-            float ph = Mathf.Min(640f * _uiScale, _safeBottom - _safeTop);
+            // Exact match to approved Settings screenshot: centered rounded liquid-glass card w/ real blurred hallway behind it!
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            float pw = Mathf.Min(1080f * _uiScale, _safeRight - _safeLeft);
+            float ph = Mathf.Min(650f * _uiScale, _safeBottom - _safeTop + 16f * _uiScale);
             float px = (Screen.width - pw) * 0.5f;
             float py = (Screen.height - ph) * 0.5f;
+            Rect cardRect = new Rect(px, py, pw, ph);
 
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texDarkSheet);
-            DrawShadowedLabel(new Rect(px, py, pw - 200f * _uiScale, 42f * _uiScale), "SETTINGS", _titleStyle, ColPhosphor);
-            if (GUI.Button(new Rect(px + pw - 160f * _uiScale, py, 160f * _uiScale, _minTapPx), "◄  BACK", _menuBtnStyle))
+            UnlistedUiSkin.RequestFrost(cardRect, 20f * _uiScale, 0.58f, 1.45f);
+            GUI.Box(cardRect, GUIContent.none, skin.BoxGlassCard);
+
+            float pad = 34f * _uiScale;
+            float innerW = pw - pad * 2f;
+            float y = py + 24f * _uiScale;
+
+            DrawShadowedLabel(new Rect(px + pad, y, 320f * _uiScale, 42f * _uiScale), "SETTINGS", _titleStyle, ColPhosphor);
+            if (GUI.Button(new Rect(px + pw - pad - 148f * _uiScale, y + 2f * _uiScale, 148f * _uiScale, 42f * _uiScale), "◄  BACK", skin.BtnDarkStyle))
                 Mode = _settingsReturnMode;
+            y += 52f * _uiScale;
 
-            float bh = _minTapPx;
-            float gap = 10f * _uiScale;
-            float colW = (pw - gap) * 0.5f;
-            float y = py + bh + 18f * _uiScale;
+            // Tabs: GRAPHICS | CONTROLS & AUDIO
+            float tabW0 = 150f * _uiScale;
+            float tabW1 = 240f * _uiScale;
+            if (GUI.Button(new Rect(px + pad, y, tabW0, 34f * _uiScale), GUIContent.none, GUIStyle.none)) _settingsTab = 0;
+            DrawShadowedLabel(new Rect(px + pad, y, tabW0, 32f * _uiScale), "GRAPHICS", _hudTextStyle, _settingsTab == 0 ? UnlistedUiSkin.ColAmberBright : ColDimWhite);
+            if (GUI.Button(new Rect(px + pad + tabW0 + 18f * _uiScale, y, tabW1, 34f * _uiScale), GUIContent.none, GUIStyle.none)) _settingsTab = 1;
+            DrawShadowedLabel(new Rect(px + pad + tabW0 + 18f * _uiScale, y, tabW1, 32f * _uiScale), "CONTROLS & AUDIO", _hudTextStyle, _settingsTab == 1 ? UnlistedUiSkin.ColAmberBright : ColDimWhite);
 
-            // GRAPHICS preset
-            float gW = (pw - gap * 2f) / 3f;
-            if (GUI.Button(new Rect(px, y, gW, bh), "BALANCED (0.80x)", QualityPresetIndex == 0 ? _menuBtnActiveStyle : _menuBtnStyle))
-                ApplyQuality(0);
-            if (GUI.Button(new Rect(px + gW + gap, y, gW, bh), "HIGH (0.95x)", QualityPresetIndex == 1 ? _menuBtnActiveStyle : _menuBtnStyle))
-                ApplyQuality(1);
-            if (GUI.Button(new Rect(px + (gW + gap) * 2f, y, gW, bh), "ULTRA (1.00x)", QualityPresetIndex == 2 ? _menuBtnActiveStyle : _menuBtnStyle))
-                ApplyQuality(2);
-            y += bh + gap;
+            Color prev = GUI.color;
+            GUI.color = new Color(0.45f, 0.43f, 0.39f, 0.45f);
+            GUI.DrawTexture(new Rect(px + pad, y + 36f * _uiScale, innerW, 1.5f), skin.White);
+            GUI.color = UnlistedUiSkin.ColAmberBright;
+            float ulX = _settingsTab == 0 ? px + pad : px + pad + tabW0 + 18f * _uiScale;
+            float ulW = _settingsTab == 0 ? tabW0 * 0.85f : tabW1 * 0.88f;
+            GUI.DrawTexture(new Rect(ulX, y + 34.5f * _uiScale, ulW, 3.5f * _uiScale), skin.White);
+            GUI.color = prev;
+            y += 52f * _uiScale;
 
-            if (GUI.Button(new Rect(px, y, colW, bh), VhsEnabled ? "VHS FILTER: ON" : "VHS FILTER: OFF", VhsEnabled ? _menuBtnActiveStyle : _menuBtnStyle))
+            float colGap = 46f * _uiScale;
+            float colW = (innerW - colGap) * 0.5f;
+            float leftX = px + pad;
+            float rightX = leftX + colW + colGap;
+            float rowH = Mathf.Clamp((ph - 210f * _uiScale) / 6f, 42f * _uiScale, 58f * _uiScale);
+
+            if (_settingsTab == 0)
             {
-                VhsEnabled = !VhsEnabled;
-                PlayerPrefs.SetInt(PrefsVhsKey, VhsEnabled ? 1 : 0);
-                OnVhsChanged?.Invoke(VhsEnabled);
-            }
-            if (GUI.Button(new Rect(px + colW + gap, y, colW, bh), MotionBlurEnabled ? "MOTION BLUR: ON" : "MOTION BLUR: OFF", MotionBlurEnabled ? _menuBtnActiveStyle : _menuBtnStyle))
-            {
-                MotionBlurEnabled = !MotionBlurEnabled;
-                PlayerPrefs.SetInt(PrefsMotionBlurKey, MotionBlurEnabled ? 1 : 0);
-                OnMotionBlurChanged?.Invoke(MotionBlurEnabled);
-            }
-            y += bh + gap;
+                // Left column: Quality + toggles + FPS limit (exact screenshot layout!)
+                DrawShadowedLabel(new Rect(leftX, y, 118f * _uiScale, rowH), "QUALITY:", _hudTextStyle, ColPhosphor);
+                float qx = leftX + 124f * _uiScale;
+                float qRem = colW - 124f * _uiScale;
+                if (DrawInlineSeg(new Rect(qx, y, qRem * 0.40f, rowH), "BALANCED", QualityPresetIndex == 0)) ApplyQuality(0);
+                DrawShadowedLabel(new Rect(qx + qRem * 0.40f, y, 14f * _uiScale, rowH), "|", _subHeaderStyle, ColDimWhite);
+                if (DrawInlineSeg(new Rect(qx + qRem * 0.44f, y, qRem * 0.25f, rowH), "HIGH", QualityPresetIndex == 1)) ApplyQuality(1);
+                DrawShadowedLabel(new Rect(qx + qRem * 0.69f, y, 14f * _uiScale, rowH), "|", _subHeaderStyle, ColDimWhite);
+                if (DrawInlineSeg(new Rect(qx + qRem * 0.73f, y, qRem * 0.27f, rowH), "ULTRA", QualityPresetIndex == 2)) ApplyQuality(2);
 
-            if (GUI.Button(new Rect(px, y, colW, bh), ReduceFlickerEnabled ? "REDUCE FLICKER: ON" : "REDUCE FLICKER: OFF", ReduceFlickerEnabled ? _menuBtnActiveStyle : _menuBtnStyle))
-            {
-                ReduceFlickerEnabled = !ReduceFlickerEnabled;
-                PlayerPrefs.SetInt(PrefsReduceFlickerKey, ReduceFlickerEnabled ? 1 : 0);
-                OnReduceFlickerChanged?.Invoke(ReduceFlickerEnabled);
-            }
-            if (GUI.Button(new Rect(px + colW + gap, y, colW, bh), CameraShakeEnabled ? "CAMERA SHAKE: ON" : "CAMERA SHAKE: OFF", CameraShakeEnabled ? _menuBtnActiveStyle : _menuBtnStyle))
-            {
-                CameraShakeEnabled = !CameraShakeEnabled;
-                PlayerPrefs.SetInt(PrefsCameraShakeKey, CameraShakeEnabled ? 1 : 0);
-                OnCameraShakeChanged?.Invoke(CameraShakeEnabled);
-            }
-            y += bh + gap;
+                DrawToggleRow(new Rect(leftX, y + rowH * 1f, colW, rowH), "VHS FILTER:", VhsEnabled, () =>
+                {
+                    VhsEnabled = !VhsEnabled; PlayerPrefs.SetInt(PrefsVhsKey, VhsEnabled ? 1 : 0); OnVhsChanged?.Invoke(VhsEnabled);
+                });
+                DrawToggleRow(new Rect(leftX, y + rowH * 2f, colW, rowH), "MOTION BLUR:", MotionBlurEnabled, () =>
+                {
+                    MotionBlurEnabled = !MotionBlurEnabled; PlayerPrefs.SetInt(PrefsMotionBlurKey, MotionBlurEnabled ? 1 : 0); OnMotionBlurChanged?.Invoke(MotionBlurEnabled);
+                });
+                DrawToggleRow(new Rect(leftX, y + rowH * 3f, colW, rowH), "REDUCE FLICKER:", ReduceFlickerEnabled, () =>
+                {
+                    ReduceFlickerEnabled = !ReduceFlickerEnabled; PlayerPrefs.SetInt(PrefsReduceFlickerKey, ReduceFlickerEnabled ? 1 : 0); OnReduceFlickerChanged?.Invoke(ReduceFlickerEnabled);
+                });
+                DrawToggleRow(new Rect(leftX, y + rowH * 4f, colW, rowH), "CAMERA SHAKE:", CameraShakeEnabled, () =>
+                {
+                    CameraShakeEnabled = !CameraShakeEnabled; PlayerPrefs.SetInt(PrefsCameraShakeKey, CameraShakeEnabled ? 1 : 0); OnCameraShakeChanged?.Invoke(CameraShakeEnabled);
+                });
+                DrawShadowedLabel(new Rect(leftX, y + rowH * 5f, 200f * _uiScale, rowH), "FPS LIMIT:", _hudTextStyle, ColPhosphor);
+                if (DrawInlineSeg(new Rect(leftX + colW - 110f * _uiScale, y + rowH * 5f, 50f * _uiScale, rowH), "30", FpsLimit == 30))
+                    ApplyFpsLimit(30);
+                DrawShadowedLabel(new Rect(leftX + colW - 58f * _uiScale, y + rowH * 5f, 12f * _uiScale, rowH), "|", _subHeaderStyle, ColDimWhite);
+                if (DrawInlineSeg(new Rect(leftX + colW - 44f * _uiScale, y + rowH * 5f, 44f * _uiScale, rowH), "60", FpsLimit == 60))
+                    ApplyFpsLimit(60);
 
-            if (GUI.Button(new Rect(px, y, pw, bh), DevOverlayEnabled ? "DEV GFX OVERLAY: ON" : "DEV GFX OVERLAY: OFF", DevOverlayEnabled ? _menuBtnActiveStyle : _menuBtnStyle))
-            {
-                DevOverlayEnabled = !DevOverlayEnabled;
-                OnDevOverlayChanged?.Invoke(DevOverlayEnabled);
+                // Right column: FOV, Sensitivity, Master Vol, Voice Vol sliders + Invert Y + HUD Size (exact screenshot layout!)
+                float newFov = DrawSliderRow(new Rect(rightX, y, colW, rowH), "FOV:", $"{Mathf.RoundToInt(CurrentFov)}°", Mathf.InverseLerp(64f, 75f, CurrentFov));
+                if (Mathf.Abs(Mathf.Lerp(64f, 75f, newFov) - CurrentFov) > 0.45f) ApplyFov(Mathf.Lerp(64f, 75f, newFov));
+
+                float newSens = DrawSliderRow(new Rect(rightX, y + rowH * 1f, colW, rowH), "SENSITIVITY:", $"{SensitivityScale:F1}x", Mathf.InverseLerp(0.5f, 2.0f, SensitivityScale));
+                float sVal = Mathf.Round(Mathf.Lerp(0.5f, 2.0f, newSens) * 10f) / 10f;
+                if (Mathf.Abs(sVal - SensitivityScale) > 0.04f) { SensitivityScale = sVal; PlayerPrefs.SetFloat(PrefsSensitivityKey, sVal); OnSensitivityChanged?.Invoke(sVal); }
+
+                float newMVol = DrawSliderRow(new Rect(rightX, y + rowH * 2f, colW, rowH), "MASTER VOL:", $"{Mathf.RoundToInt(MasterVolume * 100f)}%", MasterVolume);
+                if (Mathf.Abs(newMVol - MasterVolume) > 0.01f) { MasterVolume = newMVol; PlayerPrefs.SetFloat(PrefsMasterVolKey, newMVol); OnMasterVolumeChanged?.Invoke(newMVol); }
+
+                float newVVol = DrawSliderRow(new Rect(rightX, y + rowH * 3f, colW, rowH), "VOICE VOL:", $"{Mathf.RoundToInt(VoiceVolume * 100f)}%", VoiceVolume);
+                if (Mathf.Abs(newVVol - VoiceVolume) > 0.01f) { VoiceVolume = newVVol; PlayerPrefs.SetFloat(PrefsVoiceVolKey, newVVol); OnVoiceVolumeChanged?.Invoke(newVVol); }
+
+                DrawToggleRow(new Rect(rightX, y + rowH * 4f, colW, rowH), "INVERT Y:", InvertY, () =>
+                {
+                    InvertY = !InvertY; PlayerPrefs.SetInt(PrefsInvertYKey, InvertY ? 1 : 0); OnInvertYChanged?.Invoke(InvertY);
+                });
+                DrawShadowedLabel(new Rect(rightX, y + rowH * 5f, 180f * _uiScale, rowH), "HUD SIZE:", _hudTextStyle, ColPhosphor);
+                if (DrawInlineSeg(new Rect(rightX + colW - 134f * _uiScale, y + rowH * 5f, 52f * _uiScale, rowH), "STD", !HudLarge))
+                { HudLarge = false; PlayerPrefs.SetInt(PrefsHudLargeKey, 0); OnHudLargeChanged?.Invoke(false); }
+                DrawShadowedLabel(new Rect(rightX + colW - 80f * _uiScale, y + rowH * 5f, 12f * _uiScale, rowH), "|", _subHeaderStyle, ColDimWhite);
+                if (DrawInlineSeg(new Rect(rightX + colW - 66f * _uiScale, y + rowH * 5f, 66f * _uiScale, rowH), "LARGE", HudLarge))
+                { HudLarge = true; PlayerPrefs.SetInt(PrefsHudLargeKey, 1); OnHudLargeChanged?.Invoke(true); }
             }
-            y += bh + gap + 6f * _uiScale;
+            else
+            {
+                // Tab 2: Spacious Controls, Audio & Diagnostics details
+                DrawToggleRow(new Rect(leftX, y, colW, rowH), "DEV GFX OVERLAY:", DevOverlayEnabled, () =>
+                {
+                    DevOverlayEnabled = !DevOverlayEnabled; OnDevOverlayChanged?.Invoke(DevOverlayEnabled);
+                });
+                DrawToggleRow(new Rect(leftX, y + rowH * 1f, colW, rowH), "INVERT LOOK Y:", InvertY, () =>
+                {
+                    InvertY = !InvertY; PlayerPrefs.SetInt(PrefsInvertYKey, InvertY ? 1 : 0); OnInvertYChanged?.Invoke(InvertY);
+                });
+                float newSens = DrawSliderRow(new Rect(rightX, y, colW, rowH), "SENSITIVITY:", $"{SensitivityScale:F1}x", Mathf.InverseLerp(0.5f, 2.0f, SensitivityScale));
+                float sVal = Mathf.Round(Mathf.Lerp(0.5f, 2.0f, newSens) * 10f) / 10f;
+                if (Mathf.Abs(sVal - SensitivityScale) > 0.04f) { SensitivityScale = sVal; PlayerPrefs.SetFloat(PrefsSensitivityKey, sVal); OnSensitivityChanged?.Invoke(sVal); }
+                float newMVol = DrawSliderRow(new Rect(rightX, y + rowH * 1f, colW, rowH), "MASTER VOL:", $"{Mathf.RoundToInt(MasterVolume * 100f)}%", MasterVolume);
+                if (Mathf.Abs(newMVol - MasterVolume) > 0.01f) { MasterVolume = newMVol; PlayerPrefs.SetFloat(PrefsMasterVolKey, newMVol); OnMasterVolumeChanged?.Invoke(newMVol); }
+                float newVVol = DrawSliderRow(new Rect(rightX, y + rowH * 2f, colW, rowH), "VOICE VOL:", $"{Mathf.RoundToInt(VoiceVolume * 100f)}%", VoiceVolume);
+                if (Mathf.Abs(newVVol - VoiceVolume) > 0.01f) { VoiceVolume = newVVol; PlayerPrefs.SetFloat(PrefsVoiceVolKey, newVVol); OnVoiceVolumeChanged?.Invoke(newVVol); }
+                DrawShadowedLabel(new Rect(leftX, y + rowH * 3f, innerW, rowH), "LEFT SIDE: MOVE  ·  RIGHT SIDE: LOOK  ·  ANDROID BACK: PAUSE", _subHeaderStyle, ColDimWhite);
+            }
 
-            // FOV 64-75 deg slider
-            DrawShadowedLabel(new Rect(px, y + 10f * _uiScale, 190f * _uiScale, 36f * _uiScale),
-                "FOV  " + Mathf.RoundToInt(CurrentFov) + "°", _hudTextStyle, ColPhosphor);
-            if (GUI.Button(new Rect(px + 200f * _uiScale, y, 76f * _uiScale, bh), "-", _menuBtnStyle))
-                ApplyFov(CurrentFov - 1f);
-            if (GUI.Button(new Rect(px + pw - 76f * _uiScale, y, 76f * _uiScale, bh), "+", _menuBtnStyle))
-                ApplyFov(CurrentFov + 1f);
+            // Footer: installed version + CHECK UPDATE amber-outline button
+            float footY = py + ph - 62f * _uiScale;
+            GUI.color = new Color(0.45f, 0.43f, 0.39f, 0.35f);
+            GUI.DrawTexture(new Rect(px + pad, footY - 10f * _uiScale, innerW, 1.5f), skin.White);
+            GUI.color = prev;
+            DrawShadowedLabel(new Rect(px + pad, footY, 240f * _uiScale, 40f * _uiScale), InstalledVersionLabel, _subHeaderStyle, ColDimWhite);
+            if (GUI.Button(new Rect(px + pw - pad - 188f * _uiScale, footY, 188f * _uiScale, 40f * _uiScale), "CHECK UPDATE", skin.BtnAmberOutlineStyle))
+                OnCheckUpdateRequested?.Invoke();
+        }
 
-            float trackX = px + 288f * _uiScale;
-            float trackW = (px + pw - 88f * _uiScale) - trackX;
-            Rect bar = new Rect(trackX, y + bh * 0.42f, trackW, 12f * _uiScale);
-            GUI.color = ColDimWhite;
-            GUI.DrawTexture(bar, _texWhite);
-            float t = Mathf.InverseLerp(64f, 75f, CurrentFov);
-            GUI.color = ColAmber;
-            GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * t, bar.height), _texWhite);
-            GUI.color = Color.white;
+        private bool DrawInlineSeg(Rect r, string label, bool active)
+        {
+            DrawShadowedLabel(r, label, _subHeaderStyle, active ? ColPhosphor : ColDimWhite);
+            return GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+
+        private void DrawToggleRow(Rect r, string label, bool on, Action toggle)
+        {
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            DrawShadowedLabel(new Rect(r.x, r.y, r.width * 0.65f, r.height), label, _hudTextStyle, ColPhosphor);
+            float pw = 76f * _uiScale;
+            float ph = 32f * _uiScale;
+            Rect pill = new Rect(r.xMax - pw, r.center.y - ph * 0.5f, pw, ph);
+            if (GUI.Button(pill, on ? "ON" : "OFF", on ? skin.PillAmberStyle : skin.PillDarkStyle))
+                toggle?.Invoke();
+        }
+
+        private float DrawSliderRow(Rect r, string label, string valText, float t01)
+        {
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            DrawShadowedLabel(new Rect(r.x, r.y, r.width * 0.42f, r.height), label, _hudTextStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(r.x + r.width * 0.36f, r.y, 70f * _uiScale, r.height), valText, _hudRightStyle, ColPhosphor);
+            float tx = r.x + r.width * 0.55f;
+            float tw = r.xMax - tx - 8f * _uiScale;
+            Rect track = new Rect(tx, r.center.y - 3f * _uiScale, tw, 6f * _uiScale);
+            return skin.DrawAmberSlider(track, t01, 20f * _uiScale);
+        }
+
+        private void ApplyFpsLimit(int fps)
+        {
+            FpsLimit = fps == 30 ? 30 : 60;
+            PlayerPrefs.SetInt(PrefsFpsCapKey, FpsLimit);
+            OnFpsCapChanged?.Invoke(FpsLimit);
         }
 
         private void ApplyQuality(int idx)
@@ -727,6 +827,9 @@ namespace Backrooms.Runtime.Level0
 
         private void DrawPlayingHud()
         {
+            UnlistedUiSkin.ClearFrost();
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+
             int sec = Mathf.FloorToInt(RunElapsedSeconds);
             if (sec != _lastRecSec)
             {
@@ -734,13 +837,13 @@ namespace Backrooms.Runtime.Level0
                 _cachedRecStr = "REC " + FormatTime(sec);
             }
 
-            // Top-left: 1 Hz blinking red dot + REC H:MM:SS + mode label (zero opaque panels!)
+            // Top-left: crisp glowing crimson dot + REC H:MM:SS + mode label (zero opaque panels!)
             if (sec % 2 == 0)
-                GUI.DrawTexture(new Rect(_safeLeft, _safeTop + 6f * _uiScale, 16f * _uiScale, 16f * _uiScale), _texRecDot);
-            DrawShadowedLabel(new Rect(_safeLeft + 24f * _uiScale, _safeTop, 260f * _uiScale, 28f * _uiScale), _cachedRecStr, _hudTextStyle, ColPhosphor);
-            DrawShadowedLabel(new Rect(_safeLeft + 24f * _uiScale, _safeTop + 26f * _uiScale, 200f * _uiScale, 24f * _uiScale), _cachedModeStamp, _subHeaderStyle, ColDimWhite);
+                GUI.DrawTexture(new Rect(_safeLeft - 2f * _uiScale, _safeTop + 3f * _uiScale, 24f * _uiScale, 24f * _uiScale), skin.RecDot);
+            DrawShadowedLabel(new Rect(_safeLeft + 26f * _uiScale, _safeTop, 260f * _uiScale, 28f * _uiScale), _cachedRecStr, _hudTextStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(_safeLeft, _safeTop + 28f * _uiScale, 220f * _uiScale, 24f * _uiScale), _cachedModeStamp, _subHeaderStyle, ColPhosphor);
 
-            // Top-right: 3-bar Battery sprite + Pause || icon button
+            // Top-right: crisp 3-bar Battery sprite + Pause || icon button
             Texture2D battTex = _texBatt3;
             bool showBatt = true;
             if (Battery01 < 0.25f)
@@ -760,109 +863,110 @@ namespace Backrooms.Runtime.Level0
 
             if (GUI.Button(_pauseBtnRect, GUIContent.none, GUIStyle.none))
                 SetPaused(true);
-            GUI.DrawTexture(new Rect(_pauseBtnRect.center.x - 12f * _uiScale, _pauseBtnRect.center.y - 12f * _uiScale, 24f * _uiScale, 24f * _uiScale), _texPauseIcon);
+            GUI.DrawTexture(new Rect(_pauseBtnRect.center.x - 13f * _uiScale, _pauseBtnRect.center.y - 13f * _uiScale, 26f * _uiScale, 26f * _uiScale), _texPauseIcon);
 
-            // Ultra-faint 1998 Hi8 viewfinder corner brackets
+            // Clean rounded translucent triangle action cluster (TORCH stacked above CROUCH + SPRINT — ZERO big brackets!)
             Color prev = GUI.color;
-            if (_texBracketsIcon != null)
-            {
-                GUI.color = new Color(1f, 1f, 1f, 0.14f);
-                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texBracketsIcon, ScaleMode.StretchToFill);
-            }
-
-            // Translucent touch controls fading 30% -> 10% idle with crisp extracted Hi8 icons!
-            DrawIconTouchButton(_torchBtnRect, _texTorchIcon, TorchIsOn ? "TORCH" : "LIGHT", TorchIsOn, _touchAlpha + (TorchIsOn ? 0.14f : 0f));
-            DrawIconTouchButton(_crouchBtnRect, _texCrouchIcon, "CROUCH", _crouchActive, _touchAlpha + (_crouchActive ? 0.16f : 0f));
-            DrawIconTouchButton(_sprintBtnRect, _texSprintIcon, "SPRINT", _sprintActive, _touchAlpha + (_sprintActive ? 0.16f : 0f));
+            DrawIconTouchButton(_torchBtnRect, _texTorchIcon, TorchIsOn ? "TORCH" : "LIGHT", TorchIsOn, TorchIsOn ? 0.94f : 0.72f);
+            DrawIconTouchButton(_crouchBtnRect, _texCrouchIcon, "CROUCH", _crouchActive, _crouchActive ? 0.94f : 0.78f);
+            DrawIconTouchButton(_sprintBtnRect, _texSprintIcon, "SPRINT", _sprintActive, _sprintActive ? 0.94f : 0.78f);
             GUI.color = prev;
 
             if (ShowExitPrompt)
             {
-                if (GUI.Button(_exitUseBtnRect, _texExitIcon != null ? "    OPEN EXIT" : "OPEN EXIT", _menuBtnActiveStyle))
+                if (skin.ButtonGlowingAmber(_exitUseBtnRect, "OPEN EXIT", _hudTextStyle))
                     OnExitDoorPressed?.Invoke();
-                if (_texExitIcon != null)
-                    GUI.DrawTexture(new Rect(_exitUseBtnRect.x + 12f * _uiScale, _exitUseBtnRect.center.y - 14f * _uiScale, 28f * _uiScale, 28f * _uiScale), _texExitIcon);
             }
 
+            // Whisper-faint double-ring analog thumbstick matching approved gameplay screenshot (bottom-left)
+            float ring = (HudLarge ? 148f : 126f) * _uiScale;
+            float knob = ring * 0.44f;
+            Vector2 idleCenter = new Vector2(_safeLeft + ring * 0.56f, _safeBottom - ring * 0.44f);
             if (_moveFingerId != -1)
             {
-                float ring = 96f * _uiScale;
-                float knob = 38f * _uiScale;
                 Vector2 og = new Vector2(_moveOrigin.x, Screen.height - _moveOrigin.y);
-                Vector2 cl = Vector2.ClampMagnitude(_moveCurrent - _moveOrigin, 80f * _uiScale);
+                Vector2 cl = Vector2.ClampMagnitude(_moveCurrent - _moveOrigin, ring * 0.46f);
                 Vector2 tg = new Vector2(_moveOrigin.x + cl.x, Screen.height - (_moveOrigin.y + cl.y));
-                GUI.color = new Color(ColPhosphor.r, ColPhosphor.g, ColPhosphor.b, 0.16f);
-                GUI.DrawTexture(new Rect(og.x - ring * 0.5f, og.y - ring * 0.5f, ring, ring), _texWhite);
-                GUI.color = new Color(ColPhosphor.r, ColPhosphor.g, ColPhosphor.b, 0.42f);
-                GUI.DrawTexture(new Rect(tg.x - knob * 0.5f, tg.y - knob * 0.5f, knob, knob), _texWhite);
+                GUI.color = new Color(1f, 1f, 1f, 0.72f);
+                GUI.DrawTexture(new Rect(og.x - ring * 0.5f, og.y - ring * 0.5f, ring, ring), skin.ThumbOuter);
+                GUI.color = new Color(1f, 1f, 1f, 0.85f);
+                GUI.DrawTexture(new Rect(tg.x - knob * 0.5f, tg.y - knob * 0.5f, knob, knob), skin.ThumbKnob);
+                GUI.color = prev;
+            }
+            else
+            {
+                GUI.color = new Color(1f, 1f, 1f, 0.36f);
+                GUI.DrawTexture(new Rect(idleCenter.x - ring * 0.5f, idleCenter.y - ring * 0.5f, ring, ring), skin.ThumbOuter);
+                GUI.DrawTexture(new Rect(idleCenter.x - knob * 0.5f, idleCenter.y - knob * 0.5f, knob, knob), skin.ThumbKnob);
                 GUI.color = prev;
             }
         }
 
         private void DrawPausedOverlay()
         {
-            Color prev = GUI.color;
-            GUI.color = new Color(ColStopBlue.r, ColStopBlue.g, ColStopBlue.b, 0.24f);
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texWhite);
-            GUI.color = prev;
-
-            float colW = 360f * _uiScale;
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            float colW = 390f * _uiScale;
+            float ph = 370f * _uiScale;
             float x = (Screen.width - colW) * 0.5f;
-            float y = Screen.height * 0.24f;
+            float y = (Screen.height - ph) * 0.5f;
+            Rect card = new Rect(x - 32f * _uiScale, y - 24f * _uiScale, colW + 64f * _uiScale, ph + 48f * _uiScale);
+
+            UnlistedUiSkin.RequestFrost(card, 18f * _uiScale, 0.58f, 1.35f);
+            GUI.Box(card, GUIContent.none, skin.BoxGlassCard);
+
             float bh = _minTapPx;
             float gap = 12f * _uiScale;
 
             DrawShadowedLabel(new Rect(x, y, colW, 44f * _uiScale), "||  PAUSED", _titleStyle, ColPhosphor);
-            y += 58f * _uiScale;
+            y += 60f * _uiScale;
 
-            if (GUI.Button(new Rect(x, y, colW, bh), "RESUME", _menuBtnActiveStyle))
+            if (skin.ButtonGlowingAmber(new Rect(x, y, colW, bh), "RESUME", _hudTextStyle))
                 SetPaused(false);
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "RESTART", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), "RESTART", skin.BtnDarkStyle))
                 OnRestartRequested?.Invoke();
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "SETTINGS", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), "SETTINGS", skin.BtnDarkStyle))
             {
                 _settingsReturnMode = UiMode.Paused;
                 Mode = UiMode.SettingsMenu;
             }
             y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW, bh), "EXIT", _menuBtnStyle))
+            if (GUI.Button(new Rect(x, y, colW, bh), "EXIT", skin.BtnDarkStyle))
                 ReturnToMainMenu();
         }
 
         private void DrawStopScreen()
         {
-            // Authentic VCR blue STOP screen (#1C236B)
-            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _texStopBlue);
+            // Exact match to approved SIGNAL LOST VCR stop screen (#1C236B + drifting scanlines + white bottom noise strip!)
+            UnlistedUiSkin.ClearFrost();
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            skin.DrawStopBlueBackdrop(Screen.width, Screen.height);
 
-            float colW = 420f * _uiScale;
             float x = _safeLeft;
-            float y = _safeTop + 60f * _uiScale;
-            float bh = _minTapPx;
-            float gap = 12f * _uiScale;
+            float y = _safeTop + 10f * _uiScale;
+            float bh = 46f * _uiScale;
 
-            DrawShadowedLabel(new Rect(x, y, colW + 200f, 30f * _uiScale), "STOP  ■", _hudTextStyle, ColPhosphor);
-            y += 52f * _uiScale;
+            DrawShadowedLabel(new Rect(x, y, 220f * _uiScale, 32f * _uiScale), "STOP  ■", _hudTextStyle, ColPhosphor);
+            y = Screen.height * 0.28f;
 
-            DrawShadowedLabel(new Rect(x, y, colW + 300f, 54f * _uiScale),
-                _stopRecovered ? "TAPE RECOVERED" : "SIGNAL LOST", _titleStyle, ColPhosphor);
-            y += 66f * _uiScale;
+            DrawShadowedLabel(new Rect(x, y, 700f * _uiScale, 68f * _uiScale),
+                _stopRecovered ? "TAPE RECOVERED" : "SIGNAL LOST", _stopTitleStyle, ColPhosphor);
+            y += 78f * _uiScale;
 
-            DrawShadowedLabel(new Rect(x, y, colW, 30f * _uiScale), _cachedStopTime, _hudTextStyle, ColPhosphor);
+            DrawShadowedLabel(new Rect(x, y, 520f * _uiScale, 30f * _uiScale), _cachedStopTime, _hudTextStyle, ColPhosphor);
             y += 32f * _uiScale;
-            DrawShadowedLabel(new Rect(x, y, colW, 30f * _uiScale), _cachedStopBest, _subHeaderStyle, ColDimWhite);
+            DrawShadowedLabel(new Rect(x, y, 520f * _uiScale, 30f * _uiScale), _cachedStopBest, _hudTextStyle, ColDimWhite);
             if (!string.IsNullOrEmpty(_cachedStopDepth))
             {
-                y += 28f * _uiScale;
-                DrawShadowedLabel(new Rect(x, y, colW + 120f, 28f * _uiScale), _cachedStopDepth, _subHeaderStyle, ColPhosphor);
+                y += 32f * _uiScale;
+                DrawShadowedLabel(new Rect(x, y, 620f * _uiScale, 28f * _uiScale), _cachedStopDepth, _hudTextStyle, ColDimWhite);
             }
             y += 58f * _uiScale;
 
-            if (GUI.Button(new Rect(x, y, colW * 0.72f, bh), "RETRY", _menuBtnActiveStyle))
+            if (skin.ButtonGlowingAmber(new Rect(x, y, 152f * _uiScale, bh), "RETRY", _hudTextStyle))
                 OnRestartRequested?.Invoke();
-            y += bh + gap;
-            if (GUI.Button(new Rect(x, y, colW * 0.72f, bh), "EXIT", _menuBtnStyle))
+            if (GUI.Button(new Rect(x + 170f * _uiScale, y, 128f * _uiScale, bh), "EXIT", skin.BtnDarkStyle))
                 ReturnToMainMenu();
         }
 
@@ -905,7 +1009,6 @@ namespace Backrooms.Runtime.Level0
                 _texCrouchIcon = Resources.Load<Texture2D>("UI/Hi8/crouch");
                 _texSprintIcon = Resources.Load<Texture2D>("UI/Hi8/sprint");
                 _texExitIcon = Resources.Load<Texture2D>("UI/Hi8/exit_door");
-                _texBracketsIcon = Resources.Load<Texture2D>("UI/Hi8/brackets");
 
                 _titleStyle = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
                 _titleStyle.normal.textColor = ColPhosphor;
@@ -944,7 +1047,13 @@ namespace Backrooms.Runtime.Level0
                 _touchBtnActiveStyle.normal.textColor = ColOffBlack;
             }
 
-            _titleStyle.fontSize = Mathf.RoundToInt(30f * _uiScale);
+            _titleStyle.fontSize = Mathf.RoundToInt(32f * _uiScale);
+            if (_stopTitleStyle == null)
+            {
+                _stopTitleStyle = new GUIStyle(_titleStyle) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
+                _stopTitleStyle.normal.textColor = ColPhosphor;
+            }
+            _stopTitleStyle.fontSize = Mathf.RoundToInt(48f * _uiScale);
             _subHeaderStyle.fontSize = Mathf.RoundToInt(14f * _uiScale);
             _menuBtnStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
             _menuBtnActiveStyle.fontSize = Mathf.RoundToInt(16f * _uiScale);
@@ -958,17 +1067,25 @@ namespace Backrooms.Runtime.Level0
 
         private void DrawIconTouchButton(Rect r, Texture2D icon, string label, bool active, float alpha)
         {
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
             Color prev = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
-            GUI.Box(r, icon != null ? GUIContent.none : new GUIContent(label), active ? _touchBtnActiveStyle : _touchBtnStyle);
+            GUI.Box(r, GUIContent.none, active ? skin.BoxAmberCard : skin.BoxDarkCard);
             if (icon != null)
             {
-                float isz = Mathf.Min(r.height * 0.56f, 34f * _uiScale);
-                GUI.DrawTexture(new Rect(r.center.x - isz * 0.5f, r.y + 5f * _uiScale, isz, isz), icon, ScaleMode.ScaleToFit);
-                GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha + 0.18f));
+                float isz = Mathf.Min(r.height * 0.50f, 38f * _uiScale);
+                GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha + 0.14f));
+                GUI.DrawTexture(new Rect(r.center.x - isz * 0.5f, r.y + r.height * 0.14f, isz, isz), icon, ScaleMode.ScaleToFit);
                 TextAnchor prevAlign = _menuCardSubStyle.alignment;
                 _menuCardSubStyle.alignment = TextAnchor.MiddleCenter;
-                DrawShadowedLabel(new Rect(r.x, r.yMax - 19f * _uiScale, r.width, 17f * _uiScale), label, _menuCardSubStyle, active ? ColPhosphor : ColDimWhite);
+                DrawShadowedLabel(new Rect(r.x, r.yMax - 23f * _uiScale, r.width, 19f * _uiScale), label, _menuCardSubStyle, active ? ColPhosphor : ColPhosphor);
+                _menuCardSubStyle.alignment = prevAlign;
+            }
+            else
+            {
+                TextAnchor prevAlign = _menuCardSubStyle.alignment;
+                _menuCardSubStyle.alignment = TextAnchor.MiddleCenter;
+                DrawShadowedLabel(r, label, _menuCardSubStyle, ColPhosphor);
                 _menuCardSubStyle.alignment = prevAlign;
             }
             GUI.color = prev;

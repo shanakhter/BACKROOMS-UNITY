@@ -390,6 +390,9 @@ namespace Backrooms.Editor
                 rig.legRPivot = legR.transform;
             }
 
+            // Soft ground contact shadow quad (0.015m above carpet -> grounds boots cleanly at ~0.01ms GPU cost!)
+            AddGroundContactShadow(visualRoot.transform, 0.96f, 0.56f, unlit);
+
             // Remote flashlight (STRICT LightShadows.None for locked 60 FPS on Adreno 618; no BeamHint cone or chest block!)
             GameObject torchPivot = new GameObject("TorchPivot");
             torchPivot.transform.SetParent(visualRoot.transform, false);
@@ -456,12 +459,13 @@ namespace Backrooms.Editor
             m.SetColor("_BaseColor", smokedTint);
             m.SetFloat("_Surface", 1f);
             m.SetFloat("_Blend", 0f);
+            m.SetFloat("_AlphaClip", 0f);
             m.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
             m.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
             m.SetFloat("_ZWrite", 0f);
             m.SetFloat("_Cull", 2f); // Front face only -> zero double-layer clouding!
             m.SetOverrideTag("RenderType", "Transparent");
-            m.renderQueue = (int)RenderQueue.Transparent;
+            m.renderQueue = 3000;
             m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             m.DisableKeyword("_ALPHATEST_ON");
@@ -472,31 +476,111 @@ namespace Backrooms.Editor
 
         private static Renderer[] WireHazmatNbcInstance(GameObject inst, Transform visualRoot, Material suitMat, Material maskMat, Material glassMat, Material bootsMat, Material glovesMat, List<Renderer> allBody)
         {
+            // PHASE-6 VERIFIED EXACT GLB PRIMITIVE MAPPING (Blender PLACEHOLDER export stripped material names!):
+            //   Desirefx_me_GAS_MASK.002 / .003      -> maskMat   (2K black gas mask + lenses + filter)
+            //   Desirefx_me_HAZMAT_SUIT.004          -> bootsMat  (Y = -0.05..2.47, black rubber boots)
+            //   Desirefx_me_HAZMAT_SUIT.005          -> glovesMat (X = +-4.43, black rubber gloves)
+            //   Desirefx_me_HAZMAT_SUIT.003[0]       -> suitMat   (7864 verts, main yellow suit)
+            //   Desirefx_me_HAZMAT_SUIT.003[1]       -> glassMat  (315 verts, front visor oval -> 42% smoked glass!)
+            //   Desirefx_me_HAZMAT_SUIT.007          -> suitMat   (SCBA oxygen pack / hose)
             Renderer[] rends = inst.GetComponentsInChildren<Renderer>(true);
             for (int i = 0; i < rends.Length; i++)
             {
                 Renderer r = rends[i];
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
-                if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = true;
+                Mesh mesh = null;
+                if (r is SkinnedMeshRenderer smr) { smr.updateWhenOffscreen = true; mesh = smr.sharedMesh; }
+                else mesh = r.GetComponent<MeshFilter>()?.sharedMesh;
+                int verts = mesh != null ? mesh.vertexCount : 0;
 
                 string rn = r.gameObject.name.ToLowerInvariant();
                 Material[] src = r.sharedMaterials;
                 int slotCount = Mathf.Max(1, src != null ? src.Length : 1);
                 Material[] dst = new Material[slotCount];
-                for (int mi = 0; mi < slotCount; mi++)
+                string assigned = string.Empty;
+
+                if (slotCount >= 2 && (rn.Contains("003") || verts > 6000))
                 {
-                    string mn = (src != null && mi < src.Length && src[mi] != null) ? src[mi].name.ToLowerInvariant() : string.Empty;
-                    if (mn.Contains("glass")) dst[mi] = glassMat;
-                    else if (mn.Contains("boot") || rn.Contains("boot")) dst[mi] = bootsMat;
-                    else if (mn.Contains("glove") || rn.Contains("hand")) dst[mi] = glovesMat;
-                    else if (mn.Contains("mask") || rn.Contains("mask")) dst[mi] = maskMat;
-                    else dst[mi] = suitMat;
+                    dst[0] = suitMat;
+                    dst[1] = glassMat;
+                    for (int mi = 2; mi < slotCount; mi++) dst[mi] = suitMat;
+                    assigned = "suit+GLASS";
+                }
+                else
+                {
+                    for (int mi = 0; mi < slotCount; mi++)
+                    {
+                        string mn = (src != null && mi < src.Length && src[mi] != null) ? src[mi].name.ToLowerInvariant() : string.Empty;
+                        if (mn.Contains("glass") || rn.Contains("glass") || (rn.Contains("003") && verts > 0 && verts <= 650) || (rn.Contains("hazmat_suit") && verts > 0 && verts <= 500))
+                            dst[mi] = glassMat;
+                        else if (mn.Contains("boot") || rn.Contains("boot") || rn.Contains("004"))
+                            dst[mi] = bootsMat;
+                        else if (mn.Contains("glove") || rn.Contains("hand") || rn.Contains("005"))
+                            dst[mi] = glovesMat;
+                        else if (mn.Contains("mask") || rn.Contains("mask") || rn.Contains("gas_mask"))
+                            dst[mi] = maskMat;
+                        else
+                            dst[mi] = suitMat;
+                        assigned += (mi > 0 ? "+" : "") + (dst[mi] != null ? dst[mi].name : "null");
+                    }
                 }
                 r.sharedMaterials = dst;
                 if (!allBody.Contains(r)) allBody.Add(r);
+                Debug.Log($"[Phase-6][HazmatMat] '{r.gameObject.name}' verts={verts} slots={slotCount} -> {assigned}");
             }
             return rends;
+        }
+
+        private static void AddGroundContactShadow(Transform parent, float diameter, float maxAlpha, Shader unlitSh)
+        {
+            const string texPath = A24MatsDir + "/T_ContactShadow.png";
+            const string matPath = A24MatsDir + "/M_ContactShadow.mat";
+            if (!File.Exists(texPath))
+            {
+                const int s = 128;
+                Texture2D t = new Texture2D(s, s, TextureFormat.RGBA32, false);
+                Vector2 c = new Vector2(s * 0.5f, s * 0.5f);
+                for (int y = 0; y < s; y++)
+                {
+                    for (int x = 0; x < s; x++)
+                    {
+                        float d = Mathf.Clamp01(Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), c) / (s * 0.5f));
+                        float a = Mathf.Pow(1f - d, 1.85f) * maxAlpha;
+                        t.SetPixel(x, y, new Color(0.02f, 0.018f, 0.012f, a));
+                    }
+                }
+                t.Apply();
+                File.WriteAllBytes(texPath, t.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(t);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+            Material sm = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (sm == null) sm = new Material(unlitSh);
+            else sm.shader = unlitSh;
+            sm.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(texPath));
+            sm.SetColor("_BaseColor", Color.white);
+            sm.SetFloat("_Surface", 1f);
+            sm.SetFloat("_Blend", 0f);
+            sm.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+            sm.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            sm.SetFloat("_ZWrite", 0f);
+            sm.SetOverrideTag("RenderType", "Transparent");
+            sm.renderQueue = 2990;
+            sm.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            SaveMat(sm, matPath);
+
+            GameObject q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            q.name = "ContactShadow";
+            UnityEngine.Object.DestroyImmediate(q.GetComponent<Collider>());
+            q.transform.SetParent(parent, false);
+            q.transform.localPosition = new Vector3(0f, 0.015f, 0f);
+            q.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            q.transform.localScale = new Vector3(diameter, diameter, 1f);
+            Renderer qr = q.GetComponent<Renderer>();
+            qr.sharedMaterial = sm;
+            qr.shadowCastingMode = ShadowCastingMode.Off;
+            qr.receiveShadows = false;
         }
 
         private static Renderer CreateHazmatPart(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
@@ -675,6 +759,10 @@ namespace Backrooms.Editor
                 BuildWireTendrilRig(entity.transform, wireMat, ai);
                 ai.isFullModelGlb = false;
             }
+
+            // Ground contact shadow quad under Bacteria so its spider legs anchor cleanly to carpet!
+            Shader unlitShadow = Shader.Find("Universal Render Pipeline/Unlit") ?? simpleLit;
+            AddGroundContactShadow(entity.transform, 1.38f, 0.54f, unlitShadow);
 
             director.primaryEntity = ai;
             entity.SetActive(false);

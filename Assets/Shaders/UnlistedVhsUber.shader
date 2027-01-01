@@ -24,6 +24,8 @@ Shader "Hidden/Unlisted/VhsUber"
 
         _VHSTime ("VHS Time", Float) = 0.0
         _PosterizeLevel ("Posterize Level", Range(2, 255)) = 255.0
+        _FrostRectUV ("Frost Panel Rect UV", Vector) = (0, 0, 0, 0)
+        _FrostParams ("Frost Radius, TintAlpha, Blur, Enabled", Vector) = (0, 0.55, 0, 0)
     }
 
     SubShader
@@ -68,6 +70,20 @@ Shader "Hidden/Unlisted/VhsUber"
 
             float _VHSTime;
             float _PosterizeLevel;
+            float4 _FrostRectUV;
+            float4 _FrostParams;
+
+            float FrostRoundRectSdf(float2 p, float2 bMin, float2 bMax, float r, float aspect)
+            {
+                float2 center = (bMin + bMax) * 0.5;
+                float2 halfSz = (bMax - bMin) * 0.5;
+                float2 d = (p - center);
+                d.x *= aspect;
+                float2 hs = float2(halfSz.x * aspect, halfSz.y);
+                float cr = min(r, min(hs.x, hs.y));
+                float2 q = abs(d) - hs + cr;
+                return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
+            }
 
             float VhsHashLite(float2 p)
             {
@@ -203,6 +219,35 @@ Shader "Hidden/Unlisted/VhsUber"
                 {
                     half levels = (half)max(_PosterizeLevel, 2.0);
                     col = floor(col * levels) / levels;
+                }
+
+                // 11) Zero-pass Liquid-Glass Frosted Blur strictly inside active menu/lobby/settings card (0 taps during gameplay!)
+                if (_FrostParams.w > 0.5)
+                {
+                    float aspect = _ScreenParams.x / max(_ScreenParams.y, 1.0);
+                    float sdf = FrostRoundRectSdf(baseUv, _FrostRectUV.xy, _FrostRectUV.zw, _FrostParams.x, aspect);
+                    if (sdf < 0.002)
+                    {
+                        float mask = 1.0 - smoothstep(-0.002, 0.002, sdf);
+                        float blurR = _FrostParams.z * 0.016;
+                        half3 acc = col * 0.16h;
+                        float2 offs[8] = {
+                            float2( 1.0,  0.0), float2(-1.0,  0.0),
+                            float2( 0.0,  1.0), float2( 0.0, -1.0),
+                            float2( 0.707,  0.707), float2(-0.707,  0.707),
+                            float2( 0.707, -0.707), float2(-0.707, -0.707)
+                        };
+                        [unroll]
+                        for (int k = 0; k < 8; k++)
+                        {
+                            float2 o = float2(offs[k].x / aspect, offs[k].y);
+                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR)).rgb * 0.06h;
+                            acc += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, saturate(baseUv + o * blurR * 2.1)).rgb * 0.045h;
+                        }
+                        half3 frosted = acc * half3(0.95h, 0.94h, 0.90h);
+                        frosted = lerp(frosted, half3(0.055h, 0.052h, 0.042h), (half)_FrostParams.y);
+                        col = lerp(col, frosted, (half)mask);
+                    }
                 }
 
                 return half4(saturate(col), 1.0h);

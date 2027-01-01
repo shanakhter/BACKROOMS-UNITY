@@ -39,9 +39,14 @@ namespace Backrooms.Runtime.Level0
         private static readonly int IdExposureGain = Shader.PropertyToID("_ExposureGain");
         private static readonly int IdVhsTime = Shader.PropertyToID("_VHSTime");
         private static readonly int IdPosterizeLevel = Shader.PropertyToID("_PosterizeLevel");
+        private static readonly int IdFrostRectUV = Shader.PropertyToID("_FrostRectUV");
+        private static readonly int IdFrostParams = Shader.PropertyToID("_FrostParams");
 
         private Material _uberMat;
         private UniversalRendererData[] _rendererDataAssets;
+        private Vector4 _frostRectTarget;
+        private Vector4 _frostParamsTarget;
+        private bool _frostRequestedThisFrame;
 
         private float _panicLevel;
         private float _burstIntensity;
@@ -118,6 +123,37 @@ namespace Backrooms.Runtime.Level0
             _uberMat.SetColor(IdAwbTint, Color.white);
             _uberMat.SetFloat(IdExposureGain, 1.0f);
             _uberMat.SetFloat(IdPosterizeLevel, _posterizeLevel);
+            _uberMat.SetVector(IdFrostRectUV, Vector4.zero);
+            _uberMat.SetVector(IdFrostParams, Vector4.zero);
+        }
+
+        /// <summary>
+        /// Sets a rounded frosted-glass blur region in OnGUI screen pixels (top-left origin).
+        /// Call each frame an overlay is visible; automatically clears to 0 taps during gameplay!
+        /// </summary>
+        public void SetFrostPanel(Rect guiRect, float cornerRadiusPx, float darkTintAlpha, float blurStrength01)
+        {
+            float sw = Mathf.Max(1f, Screen.width);
+            float sh = Mathf.Max(1f, Screen.height);
+            float uMin = Mathf.Clamp01(guiRect.xMin / sw);
+            float uMax = Mathf.Clamp01(guiRect.xMax / sw);
+            float vMin = Mathf.Clamp01(1f - guiRect.yMax / sh);
+            float vMax = Mathf.Clamp01(1f - guiRect.yMin / sh);
+            _frostRectTarget = new Vector4(uMin, vMin, uMax, vMax);
+            _frostParamsTarget = new Vector4(Mathf.Clamp(cornerRadiusPx / sh, 0f, 0.12f), Mathf.Clamp01(darkTintAlpha), Mathf.Clamp(blurStrength01, 0f, 2f), 1f);
+            _frostRequestedThisFrame = true;
+            if (_uberMat != null)
+            {
+                _uberMat.SetVector(IdFrostRectUV, _frostRectTarget);
+                _uberMat.SetVector(IdFrostParams, _frostParamsTarget);
+            }
+        }
+
+        public void ClearFrostPanel()
+        {
+            _frostRequestedThisFrame = false;
+            _frostParamsTarget = Vector4.zero;
+            if (_uberMat != null) _uberMat.SetVector(IdFrostParams, Vector4.zero);
         }
 
         public void SetMasterEnabled(bool enabled)
@@ -336,6 +372,12 @@ namespace Backrooms.Runtime.Level0
             _uberMat.SetFloat(IdTrackingSpeed, _ffwdIntensity > 0.05f ? 0.95f : 0.22f);
             _uberMat.SetFloat(IdTearIntensity, activeTear);
             _uberMat.SetFloat(IdLineJitter, activeTear > 0.02f ? activeTear * 0.010f : 0f);
+            if (!_frostRequestedThisFrame && _frostParamsTarget.w > 0f)
+            {
+                _frostParamsTarget = Vector4.zero;
+                _uberMat.SetVector(IdFrostParams, Vector4.zero);
+            }
+            _frostRequestedThisFrame = false;
         }
     }
 }

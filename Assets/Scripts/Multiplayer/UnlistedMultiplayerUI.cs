@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Backrooms.Runtime.Level0;
 
 namespace Backrooms.Unlisted.Multiplayer
 {
@@ -136,48 +137,63 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private void DrawHub(float x, float yBase, float w, float h, float sc, float bh, float gap, UnlistedSessionManager session)
         {
-            DrawShade(w * 0.50f, h);
-            float colW = Mathf.Min(520f * sc, w * 0.42f);
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            float splitW = w * 0.48f;
+            UnlistedUiSkin.RequestFrost(new Rect(0f, 0f, splitW, h), 0f, 0.56f, 1.35f);
+            Color prev = GUI.color;
+            GUI.color = new Color(0.055f, 0.052f, 0.042f, 0.46f);
+            GUI.DrawTexture(new Rect(0f, 0f, splitW, h), skin.White);
+            GUI.color = prev;
+
+            float colW = splitW - x * 1.4f;
             float y = yBase + 66f * sc;
 
-            DrawShadowed(new Rect(x, y, colW, 40f * sc), "MULTIPLAYER (2-6P)", _titleStyle, ColPhosphor);
-            y += 52f * sc;
+            DrawShadowed(new Rect(x, y, colW, 44f * sc), "MULTIPLAYER (2-6P)", _titleStyle, ColPhosphor);
+            y += 62f * sc;
 
             bool busy = session != null && session.IsBusy;
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), busy ? "  ...  CREATING..." : "  ►  CREATE LOBBY", busy ? _btnStyle : _btnActiveStyle) && !busy)
+            if (!busy && skin.ButtonGlowingAmber(new Rect(x, y, colW, bh * 1.15f), "CREATE LOBBY", _labelStyle))
                 OnCreateLobbyRequested?.Invoke(session != null ? session.PendingMode : UnlistedMultiplayerMode.Separated);
+            else if (busy)
+                GUI.Box(new Rect(x, y, colW, bh * 1.15f), "CREATING...", skin.BoxDarkCard);
             y += bh * 1.15f + gap;
 
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "     JOIN BY CODE", _btnStyle) && !busy)
+            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), "JOIN BY CODE", skin.BoxDarkCard) && !busy)
             {
                 CurrentScreen = MpScreen.JoinCode;
                 DisconnectNotice = string.Empty;
             }
             y += bh * 1.15f + gap;
 
-            if (GUI.Button(new Rect(x, y, colW * 0.55f, bh), "◄  BACK", _btnStyle))
+            if (GUI.Button(new Rect(x, y, 160f * sc, bh * 0.90f), "◄  BACK", skin.BtnDarkStyle))
                 OnCloseToMainMenu?.Invoke();
 
             if (session != null && !string.IsNullOrEmpty(session.LastError))
                 DrawShadowed(new Rect(x, y + bh + 16f * sc, colW, 30f * sc), session.LastError, _subStyle, ColAmber);
             else if (session != null)
-                DrawShadowed(new Rect(x, y + bh + 16f * sc, colW, 30f * sc), "STATUS: " + session.StatusMessage, _subStyle, ColDimWhite);
+                DrawShadowed(new Rect(x, y + bh + 16f * sc, colW, 30f * sc), session.StatusMessage, _subStyle, ColDimWhite);
         }
 
         private void DrawJoinCode(float x, float yBase, float w, float h, float sc, float bh, float gap, UnlistedSessionManager session)
         {
-            DrawShade(w * 0.55f, h);
-            float colW = Mathf.Min(560f * sc, w * 0.46f);
-            float y = yBase + 66f * sc;
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            float pw = Mathf.Min(580f * sc, w * 0.62f);
+            float ph = 360f * sc;
+            Rect card = new Rect((w - pw) * 0.5f, (h - ph) * 0.5f, pw, ph);
+            UnlistedUiSkin.RequestFrost(card, 18f * sc, 0.58f, 1.4f);
+            GUI.Box(card, GUIContent.none, skin.BoxGlassCard);
 
-            DrawShadowed(new Rect(x, y, colW, 40f * sc), "JOIN BY TAPE CODE", _titleStyle, ColPhosphor);
-            y += 54f * sc;
+            float pad = 32f * sc;
+            float colW = pw - pad * 2f;
+            float cx = card.x + pad;
+            float y = card.y + 28f * sc;
+
+            DrawShadowed(new Rect(cx, y, colW, 42f * sc), "JOIN BY TAPE CODE", _titleStyle, ColPhosphor);
+            y += 58f * sc;
 
             string displayCode = string.IsNullOrEmpty(JoinCodeInput) ? "______" : JoinCodeInput.PadRight(6, '_');
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.25f), "CODE:  " + displayCode, _btnStyle))
-            {
+            if (GUI.Button(new Rect(cx, y, colW, bh * 1.25f), "CODE:   " + displayCode, skin.BoxAmberCard))
                 _kb = TouchScreenKeyboard.Open(JoinCodeInput, TouchScreenKeyboardType.ASCIICapable, false, false, false, false, "6-CHAR CODE");
-            }
             if (_kb != null)
             {
                 if (_kb.status == TouchScreenKeyboard.Status.Visible || _kb.status == TouchScreenKeyboard.Status.Done)
@@ -190,129 +206,154 @@ namespace Backrooms.Unlisted.Multiplayer
             y += bh * 1.25f + gap;
 
             bool busy = session != null && session.IsBusy;
-            if (GUI.Button(new Rect(x, y, colW, bh * 1.15f), busy ? "  ...  CONNECTING..." : "  ►  CONNECT", busy ? _btnStyle : _btnActiveStyle) && !busy)
+            if (!busy && skin.ButtonGlowingAmber(new Rect(cx, y, colW * 0.58f, bh), "CONNECT", _labelStyle))
                 OnJoinByCodeRequested?.Invoke(JoinCodeInput);
-            y += bh * 1.15f + gap;
+            else if (busy)
+                GUI.Box(new Rect(cx, y, colW * 0.58f, bh), "CONNECTING...", skin.BoxDarkCard);
 
-            if (GUI.Button(new Rect(x, y, colW * 0.55f, bh), "◄  BACK", _btnStyle))
+            if (GUI.Button(new Rect(cx + colW * 0.62f, y, colW * 0.38f, bh), "◄  BACK", skin.BtnDarkStyle))
                 CurrentScreen = MpScreen.Hub;
 
             if (session != null && !string.IsNullOrEmpty(session.LastError))
-                DrawShadowed(new Rect(x, y + bh + 14f * sc, colW, 30f * sc), session.LastError, _subStyle, ColAmber);
+                DrawShadowed(new Rect(cx, y + bh + 14f * sc, colW, 30f * sc), session.LastError, _subStyle, ColAmber);
             else if (session != null)
-                DrawShadowed(new Rect(x, y + bh + 14f * sc, colW, 30f * sc), session.StatusMessage, _subStyle, ColDimWhite);
+                DrawShadowed(new Rect(cx, y + bh + 14f * sc, colW, 30f * sc), session.StatusMessage, _subStyle, ColDimWhite);
         }
 
         private void DrawLobbyRoom(float x, float safeR, float yBase, float w, float h, float sc, float bh, float gap, UnlistedSessionManager session, UnlistedMatchNetworkState netState, UnlistedVivoxProximity vivox)
         {
-            DrawShade(w, h);
+            // Exact match to approved SQUAD LOBBY (2-6P) frosted liquid-glass card + 3x2 grid + dashed EMPTY SLOTS!
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
             bool isHost = session != null && session.IsHost;
             string code = session != null ? session.JoinCode : "------";
-            float y = yBase + 26f * sc;
 
-            DrawShadowed(new Rect(x, y, 520f * sc, 54f * sc), "CODE: " + code, _codeStyle, ColAmber);
-            if (GUI.Button(new Rect(x + 480f * sc, y + 6f * sc, 180f * sc, bh * 0.85f), "COPY CODE", _btnStyle))
+            float pw = Mathf.Min(1180f * sc, safeR - x);
+            float ph = Mathf.Min(650f * sc, h * 0.88f);
+            float px = (w - pw) * 0.5f;
+            float py = (h - ph) * 0.5f;
+            Rect card = new Rect(px, py, pw, ph);
+            UnlistedUiSkin.RequestFrost(card, 20f * sc, 0.58f, 1.45f);
+            GUI.Box(card, GUIContent.none, skin.BoxGlassCard);
+
+            float pad = 32f * sc;
+            float innerW = pw - pad * 2f;
+            float y = py + 24f * sc;
+
+            DrawShadowed(new Rect(px + pad, y, 480f * sc, 44f * sc), "SQUAD LOBBY (2-6P)", _titleStyle, ColPhosphor);
+            if (GUI.Button(new Rect(px + pw - pad - 296f * sc, y, 296f * sc, 44f * sc), $"ROOM CODE: {code}", skin.BtnAmberOutlineStyle))
                 GUIUtility.systemCopyBuffer = code;
-            y += 68f * sc;
+            y += 56f * sc;
 
+            // Segmented mode bar (SEPARATED | MIMIC | BLACKOUT)
             UnlistedMultiplayerMode mode = netState != null ? (UnlistedMultiplayerMode)netState.ActiveMode.Value : UnlistedMultiplayerMode.Separated;
-            string modeTitle = mode == UnlistedMultiplayerMode.Separated ? "MODE: SEPARATED" :
-                               mode == UnlistedMultiplayerMode.Mimic ? "MODE: MIMIC" : "MODE: BLACKOUT";
+            Rect modePill = new Rect(px + pad, y, 420f * sc, 36f * sc);
+            GUI.Box(modePill, GUIContent.none, skin.PillDarkStyle);
+            if (isHost && GUI.Button(modePill, GUIContent.none, GUIStyle.none))
+                OnCycleModeRequested?.Invoke();
+            DrawShadowed(new Rect(modePill.x + 18f * sc, modePill.y, 128f * sc, modePill.height), "SEPARATED", _subStyle, mode == UnlistedMultiplayerMode.Separated ? ColPhosphor : ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 148f * sc, modePill.y, 16f * sc, modePill.height), "|", _subStyle, ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 168f * sc, modePill.y, 82f * sc, modePill.height), "MIMIC", _subStyle, mode == UnlistedMultiplayerMode.Mimic ? ColPhosphor : ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 252f * sc, modePill.y, 16f * sc, modePill.height), "|", _subStyle, ColDimWhite);
+            DrawShadowed(new Rect(modePill.x + 272f * sc, modePill.y, 134f * sc, modePill.height), "BLACKOUT", _subStyle, mode == UnlistedMultiplayerMode.Blackout ? ColPhosphor : ColDimWhite);
+            y += 56f * sc;
 
-            if (isHost)
-            {
-                if (GUI.Button(new Rect(x, y, 360f * sc, bh), modeTitle + "  ↻", _btnActiveStyle))
-                    OnCycleModeRequested?.Invoke();
-            }
-            else
-            {
-                GUI.Box(new Rect(x, y, 360f * sc, bh), modeTitle, _btnStyle);
-            }
-
-            bool micOn = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted;
-            if (GUI.Button(new Rect(x + 374f * sc, y, 220f * sc, bh), micOn ? "MIC: ON ●" : "MIC: MUTE", micOn ? _btnActiveStyle : _btnStyle))
-                OnToggleMicRequested?.Invoke();
-            y += bh + gap;
-
-            // Live sync status readout for instant two-phone diagnostics
+            // Exact 3x2 grid of unit cards & dashed EMPTY SLOT cards
             int sessionPlayerCount = (session != null && session.ActiveSession != null && session.ActiveSession.Players != null)
                 ? session.ActiveSession.Players.Count : 0;
             int ngoCount = (netState != null && netState.Roster != null) ? netState.Roster.Count : 0;
-            string roleTag = isHost ? "HOST" : "CLIENT";
-            string ngoTag = netState != null ? "NGO:UP" : "NGO:WAIT";
-            string voxTag = vivox == null ? "VOX:OFF" : (vivox.IsConnected ? "VOX:LIVE" : (vivox.IsConnecting ? "VOX:CONN" : "VOX:IDLE"));
-            DrawShadowed(new Rect(x, y, 640f * sc, 24f * sc),
-                $"{roleTag}  ·  {ngoTag}  ·  P:{Mathf.Max(ngoCount, sessionPlayerCount)}/6  ·  {voxTag}", _subStyle, ColDimWhite);
-            y += 28f * sc;
-
-            // 6-slot squad roster (prefers live NGO Roster, falls back immediately to ISession.Players so clients NEVER see empty lobby!)
             int displayCount = ngoCount > 0 ? ngoCount : sessionPlayerCount;
+
+            float gGap = 18f * sc;
+            float slotW = (innerW - gGap * 2f) / 3f;
+            float slotH = Mathf.Clamp((ph - 258f * sc) * 0.5f, 118f * sc, 152f * sc);
+
             for (int i = 0; i < 6; i++)
             {
-                string rowText;
-                Color rowColor = ColDimWhite;
+                int col = i % 3;
+                int row = i / 3;
+                Rect sr = new Rect(px + pad + col * (slotW + gGap), y + row * (slotH + gGap), slotW, slotH);
+
                 if (ngoCount > 0 && i < ngoCount)
                 {
                     PlayerRosterEntry e = netState.Roster[i];
-                    string tag = e.IsHost ? "[HOST]" : (e.IsReady ? "READY" : "WAITING");
-                    string micTag = e.MicGranted ? "MIC" : "NO-MIC";
-                    rowText = $"{e.Callsign}  {tag}  ·  {micTag}";
-                    rowColor = e.IsReady ? ColPhosphor : ColAmber;
+                    GUI.Box(sr, GUIContent.none, skin.BoxDarkCard);
+                    DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 18f * sc, sr.width - 32f * sc, 30f * sc), e.Callsign.ToString(), _labelStyle, ColPhosphor);
+                    string roleTxt = e.IsHost ? "HOST  ·  READY" : (e.IsReady ? "·  READY" : "·  WAITING");
+                    DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 52f * sc, sr.width - 32f * sc, 24f * sc), roleTxt, _subStyle, e.IsHost ? UnlistedUiSkin.ColAmberBright : ColDimWhite);
+                    if (e.MicGranted)
+                        GUI.DrawTexture(new Rect(sr.x + 18f * sc, sr.y + 82f * sc, 12f * sc, 12f * sc), skin.AmberDot);
+                    DrawShadowed(new Rect(sr.x + (e.MicGranted ? 36f : 18f) * sc, sr.y + 76f * sc, sr.width - 48f * sc, 24f * sc), e.MicGranted ? "MIC ON" : "·  MIC OFF", _subStyle, e.MicGranted ? ColPhosphor : ColDimWhite);
                 }
                 else if (i < sessionPlayerCount)
                 {
                     string pid = session.ActiveSession.Players[i].Id;
                     bool slotHost = session.ActiveSession.Host != null && pid == session.ActiveSession.Host;
-                    string tag = slotHost ? "[HOST]" : "LINKED";
-                    rowText = $"UNIT {(i + 1):00}  {tag}  ·  SESSION";
-                    rowColor = ColPhosphor;
+                    GUI.Box(sr, GUIContent.none, skin.BoxDarkCard);
+                    DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 18f * sc, sr.width - 32f * sc, 30f * sc), $"UNIT {(i + 1):00}", _labelStyle, ColPhosphor);
+                    DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 52f * sc, sr.width - 32f * sc, 24f * sc), slotHost ? "HOST  ·  LINKED" : "·  LINKED", _subStyle, slotHost ? UnlistedUiSkin.ColAmberBright : ColDimWhite);
+                    DrawShadowed(new Rect(sr.x + 18f * sc, sr.y + 76f * sc, sr.width - 32f * sc, 24f * sc), "·  SYNCING...", _subStyle, ColDimWhite);
                 }
                 else
                 {
-                    rowText = $"UNIT {(i + 1):00}  —  EMPTY SLOT";
+                    GUI.Box(sr, "EMPTY SLOT", skin.BoxDashedSlot);
                 }
-                DrawShadowed(new Rect(x, y, 560f * sc, 28f * sc), rowText, _labelStyle, rowColor);
-                y += 30f * sc;
             }
 
-            y += 12f * sc;
-            if (!isHost)
-            {
-                if (GUI.Button(new Rect(x, y, 250f * sc, bh), LocalReady ? "UNREADY" : "READY", LocalReady ? _btnActiveStyle : _btnStyle))
-                    OnToggleReadyRequested?.Invoke();
-            }
-            else
+            // Bottom divider + action bar matching screenshot pixel-for-pixel
+            float footY = py + ph - 66f * sc;
+            Color prev = GUI.color;
+            GUI.color = new Color(0.45f, 0.43f, 0.39f, 0.35f);
+            GUI.DrawTexture(new Rect(px + pad, footY - 14f * sc, innerW, 1.5f), skin.White);
+            GUI.color = prev;
+
+            float abH = 44f * sc;
+            float ax = px + pad;
+            if (isHost)
             {
                 bool canStart = displayCount >= 2;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-                canStart = displayCount >= 1; // DEV SOLO MP TEST support!
+                canStart = displayCount >= 1;
 #endif
                 if (canStart)
                 {
-                    if (GUI.Button(new Rect(x, y, 280f * sc, bh), displayCount >= 2 ? "► START TAPE" : "► DEV SOLO MP TEST", _btnActiveStyle))
+                    if (skin.ButtonGlowingAmber(new Rect(ax, footY, 198f * sc, abH), displayCount >= 2 ? "START TAPE" : "START SOLO TEST", _labelStyle))
                         OnStartTapeRequested?.Invoke();
                 }
                 else
                 {
-                    GUI.Box(new Rect(x, y, 280f * sc, bh), "WAITING FOR 2+ UNITS", _btnStyle);
+                    GUI.Box(new Rect(ax, footY, 210f * sc, abH), "WAITING 2+ UNITS", skin.BtnDarkStyle);
                 }
+                ax += 220f * sc;
+            }
+            else
+            {
+                if (GUI.Button(new Rect(ax, footY, 134f * sc, abH), LocalReady ? "READY ✓" : "READY", LocalReady ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
+                    OnToggleReadyRequested?.Invoke();
+                ax += 150f * sc;
             }
 
-            if (GUI.Button(new Rect(safeR - 200f * sc, y, 200f * sc, bh), "LEAVE", _btnStyle))
+            bool micOn = vivox != null && vivox.MicPermissionGranted && !vivox.IsMicMuted;
+            if (GUI.Button(new Rect(ax, footY, 184f * sc, abH), micOn ? "MIC ON" : "MIC TOGGLE", micOn ? skin.BtnAmberOutlineStyle : skin.BtnDarkStyle))
+                OnToggleMicRequested?.Invoke();
+
+            if (GUI.Button(new Rect(px + pw - pad - 122f * sc, footY, 122f * sc, abH), "LEAVE", skin.BtnDarkStyle))
                 OnLeaveLobbyRequested?.Invoke();
         }
 
         private void DrawLoadingOverlay(float w, float h, float sc, UnlistedMatchNetworkState netState)
         {
-            GUI.DrawTexture(new Rect(0f, 0f, w, h), _texStopBlue);
+            UnlistedUiSkin.ClearFrost();
+            UnlistedUiSkin.Shared.DrawStopBlueBackdrop(w, h);
             int seed = netState != null ? netState.MapSeed.Value : 0;
-            DrawShadowed(new Rect(w * 0.1f, h * 0.4f, w * 0.8f, 48f * sc),
+            DrawShadowed(new Rect(w * 0.1f, h * 0.42f, w * 0.8f, 48f * sc),
                 $"LOADING TAPE  SEED: {seed:X8}...", _titleStyle, ColPhosphor);
         }
 
         private void DrawStopSummary(float x, float yBase, float w, float h, float sc, float bh, float gap, UnlistedSessionManager session, UnlistedMatchNetworkState netState)
         {
-            GUI.DrawTexture(new Rect(0f, 0f, w, h), _texStopBlue);
+            UnlistedUiSkin.ClearFrost();
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            skin.DrawStopBlueBackdrop(w, h);
             float y = yBase + 40f * sc;
 
             UnlistedMultiplayerMode mode = netState != null ? (UnlistedMultiplayerMode)netState.ActiveMode.Value : UnlistedMultiplayerMode.Separated;
@@ -321,11 +362,11 @@ namespace Backrooms.Unlisted.Multiplayer
                            mode == UnlistedMultiplayerMode.Mimic ? "MIMIC" : "BLACKOUT";
 
             DrawShadowed(new Rect(x, y, 800f * sc, 42f * sc), $"STOP ■   {mName}   SEED: {seed:X8}", _titleStyle, ColPhosphor);
-            y += 54f * sc;
+            y += 58f * sc;
 
             int escaped = 0, missing = 0, total = 0;
             if (netState != null) netState.GetSummaryCounts(out escaped, out missing, out total);
-            DrawShadowed(new Rect(x, y, 700f * sc, 30f * sc), $"ESCAPED: {escaped} / {total}   |   MISSING: {missing} / {total}", _labelStyle, ColAmber);
+            DrawShadowed(new Rect(x, y, 700f * sc, 30f * sc), $"SQUAD {escaped}/{total} ESCAPED   ·   {missing} MISSING", _labelStyle, UnlistedUiSkin.ColAmberBright);
             y += 42f * sc;
 
             if (netState != null && netState.Roster != null)
@@ -334,20 +375,16 @@ namespace Backrooms.Unlisted.Multiplayer
                 {
                     PlayerRosterEntry e = netState.Roster[i];
                     string status = e.IsEscaped ? "ESCAPED" : "MISSING";
-                    DrawShadowed(new Rect(x, y, 520f * sc, 28f * sc), $"{e.Callsign}  ...  {status}", _labelStyle, e.IsEscaped ? ColPhosphor : ColRecRed);
+                    DrawShadowed(new Rect(x, y, 520f * sc, 28f * sc), $"{e.Callsign}  ...  {status}", _labelStyle, e.IsEscaped ? ColPhosphor : UnlistedUiSkin.ColRecRed);
                     y += 30f * sc;
                 }
             }
 
-            y += 28f * sc;
+            y += 32f * sc;
             bool isHost = session != null && session.IsHost;
-            if (isHost)
-            {
-                if (GUI.Button(new Rect(x, y, 320f * sc, bh), "PLAY AGAIN (HOST)", _btnActiveStyle))
-                    OnPlayAgainRequested?.Invoke();
-                y += bh + gap;
-            }
-            if (GUI.Button(new Rect(x, y, 320f * sc, bh), "RETURN TO TAPE MENU", _btnStyle))
+            if (isHost && skin.ButtonGlowingAmber(new Rect(x, y, 220f * sc, 46f * sc), "PLAY AGAIN", _labelStyle))
+                OnPlayAgainRequested?.Invoke();
+            if (GUI.Button(new Rect(x + (isHost ? 238f : 0f) * sc, y, 190f * sc, 46f * sc), "EXIT", skin.BtnDarkStyle))
                 OnLeaveLobbyRequested?.Invoke();
         }
 

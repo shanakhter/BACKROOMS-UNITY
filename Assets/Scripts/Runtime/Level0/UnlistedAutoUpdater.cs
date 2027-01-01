@@ -529,31 +529,25 @@ namespace Backrooms.Runtime.Level0
             float safeR = Mathf.Min(Screen.safeArea.xMax - 12f, w * 0.95f);
             float safeB = Mathf.Min((h - Screen.safeArea.yMin) - 12f, h * 0.95f);
 
-            float bw = Mathf.Min(490f * sc, w * 0.48f);
+            // Exact match to approved Main Menu bottom-right rounded amber-rimmed update card!
+            UnlistedUiSkin skin = UnlistedUiSkin.Shared;
+            float bw = Mathf.Min(356f * sc, w * 0.36f);
+            float cardH = 114f * sc;
             float bx = safeR - bw;
-            float cardH = 126f * sc;
             float by = safeB - cardH;
+            float btnH = Mathf.Max(40f * sc, 38f * dpi);
 
             ScaleFonts(sc);
+            GUI.Box(new Rect(bx, by, bw, cardH), GUIContent.none, skin.BoxGlassAmber);
 
-            Color prev = GUI.color;
-            GUI.color = new Color(ColOffBlack.r, ColOffBlack.g, ColOffBlack.b, 0.86f);
-            GUI.DrawTexture(new Rect(bx, by, bw, cardH), _texWhite);
-            GUI.color = ColAmber;
-            GUI.DrawTexture(new Rect(bx, by, bw, 3f * sc), _texWhite);
-            GUI.color = prev;
-
-            float pad = 14f * sc;
+            float pad = 16f * sc;
             if (State == UpdaterState.UpdateAvailable)
             {
-                DrawShadowed(new Rect(bx + pad, by + 10f * sc, bw - pad * 2f, 28f * sc), _statusLine, _titleStyle, ColAmber);
-                string cur = $"INSTALLED: v{InstalledVersionName} (#{InstalledVersionCode})";
-                DrawShadowed(new Rect(bx + pad, by + 38f * sc, bw - pad * 2f, 22f * sc), cur, _subStyle, ColDimWhite);
-
+                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 28f * sc), _statusLine, _titleStyle, UnlistedUiSkin.ColAmberBright);
                 float btnW = (bw - pad * 3f) * 0.5f;
-                if (GUI.Button(new Rect(bx + pad, by + cardH - bh - 10f * sc, btnW, bh), "►  INSTALL", _btnActiveStyle))
+                if (skin.ButtonGlowingAmber(new Rect(bx + pad, by + cardH - btnH - 14f * sc, btnW, btnH), "INSTALL", _subStyle))
                     StartDownload();
-                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - bh - 10f * sc, btnW, bh), "LATER", _btnStyle))
+                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - btnH - 14f * sc, btnW, btnH), "LATER", skin.BtnDarkStyle))
                     State = UpdaterState.Dismissed;
             }
             else if (State == UpdaterState.Downloading)
@@ -561,42 +555,43 @@ namespace Backrooms.Runtime.Level0
                 int pct = Mathf.RoundToInt(_downloadProgress * 100f);
                 float dlMb = _downloadedBytes / 1048576f;
                 float totMb = (_pending != null && _pending.sizeBytes > 0) ? (_pending.sizeBytes / 1048576f) : 0f;
-                string txt = totMb > 0.1f ? $"DOWNLOADING {pct}%  ({dlMb:F1} / {totMb:F1} MB)" : $"DOWNLOADING {pct}%  ({dlMb:F1} MB)";
-                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 26f * sc), txt, _titleStyle, ColPhosphor);
+                string txt = totMb > 0.1f ? $"DOWNLOADING {pct}% ({dlMb:F1}/{totMb:F1} MB)" : $"DOWNLOADING {pct}% ({dlMb:F1} MB)";
+                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 24f * sc), txt, _subStyle, ColPhosphor);
 
-                Rect bar = new Rect(bx + pad, by + 44f * sc, bw - pad * 2f, 10f * sc);
+                Rect bar = new Rect(bx + pad, by + 42f * sc, bw - pad * 2f, 8f * sc);
+                Color prev = GUI.color;
                 GUI.color = ColDimWhite;
-                GUI.DrawTexture(bar, _texWhite);
-                GUI.color = ColAmber;
-                GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * _downloadProgress, bar.height), _texWhite);
+                GUI.DrawTexture(bar, skin.White);
+                GUI.color = UnlistedUiSkin.ColAmberBright;
+                GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * _downloadProgress, bar.height), skin.White);
                 GUI.color = prev;
 
-                if (GUI.Button(new Rect(bx + pad, by + cardH - bh - 10f * sc, 180f * sc, bh), "CANCEL", _btnStyle))
+                if (GUI.Button(new Rect(bx + pad, by + cardH - btnH - 12f * sc, 130f * sc, btnH), "CANCEL", skin.BtnDarkStyle))
                     CancelDownload();
             }
             else if (State == UpdaterState.Verifying)
             {
-                DrawShadowed(new Rect(bx + pad, by + 34f * sc, bw - pad * 2f, 32f * sc), _statusLine, _titleStyle, ColAmber);
+                DrawShadowed(new Rect(bx + pad, by + 38f * sc, bw - pad * 2f, 32f * sc), _statusLine, _titleStyle, UnlistedUiSkin.ColAmberBright);
             }
             else if (State == UpdaterState.NeedsInstallPermission || State == UpdaterState.ReadyToInstall)
             {
-                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 26f * sc), _statusLine, _titleStyle, ColAmber);
+                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 26f * sc), _statusLine, _subStyle, UnlistedUiSkin.ColAmberBright);
                 float btnW = (bw - pad * 3f) * 0.5f;
-                if (GUI.Button(new Rect(bx + pad, by + cardH - bh - 10f * sc, btnW, bh), "►  INSTALL NOW", _btnActiveStyle))
+                if (skin.ButtonGlowingAmber(new Rect(bx + pad, by + cardH - btnH - 14f * sc, btnW, btnH), "INSTALL NOW", _subStyle))
                     TryInstallDownloadedApk();
-                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - bh - 10f * sc, btnW, bh), "LATER", _btnStyle))
+                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - btnH - 14f * sc, btnW, btnH), "LATER", skin.BtnDarkStyle))
                     State = UpdaterState.Dismissed;
             }
             else if (State == UpdaterState.Error)
             {
-                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 26f * sc), _errorMsg, _titleStyle, ColAmber);
+                DrawShadowed(new Rect(bx + pad, by + 12f * sc, bw - pad * 2f, 26f * sc), _errorMsg, _subStyle, UnlistedUiSkin.ColAmberBright);
                 float btnW = (bw - pad * 3f) * 0.5f;
-                if (GUI.Button(new Rect(bx + pad, by + cardH - bh - 10f * sc, btnW, bh), "RETRY", _btnActiveStyle))
+                if (skin.ButtonGlowingAmber(new Rect(bx + pad, by + cardH - btnH - 14f * sc, btnW, btnH), "RETRY", _subStyle))
                 {
                     if (_pending != null) StartDownload();
                     else CheckForUpdates(silent: false);
                 }
-                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - bh - 10f * sc, btnW, bh), "CLOSE", _btnStyle))
+                if (GUI.Button(new Rect(bx + pad * 2f + btnW, by + cardH - btnH - 14f * sc, btnW, btnH), "CLOSE", skin.BtnDarkStyle))
                     State = UpdaterState.Dismissed;
             }
         }

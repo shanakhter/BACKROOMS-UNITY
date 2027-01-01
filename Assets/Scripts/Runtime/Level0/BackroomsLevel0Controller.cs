@@ -97,6 +97,7 @@ namespace Backrooms.Runtime.Level0
         private float _baseExposure = 0.0f;
         private float _exposureOffsetTarget;
         private float _exposureOffsetCurrent;
+        private bool _invertY;
 
         private AudioSource _footstepSource;
         private AudioLowPassFilter _footstepLpf;
@@ -355,6 +356,16 @@ namespace Backrooms.Runtime.Level0
             {
                 if (_hud != null) _hud.ShowDiagnostics = enabled;
             };
+            _ui.InstalledVersionLabel = "v" + Application.version;
+            _invertY = _ui.InvertY;
+            AudioListener.volume = _ui.MasterVolume;
+            Application.targetFrameRate = _ui.FpsLimit;
+            UnlistedUiSkin.FrostPanelHook = (rect, rad, tint, blur) => _vhs?.SetFrostPanel(rect, rad, tint, blur);
+            UnlistedUiSkin.ClearFrostHook = () => _vhs?.ClearFrostPanel();
+            _ui.OnMasterVolumeChanged += v => AudioListener.volume = Mathf.Clamp01(v);
+            _ui.OnFpsCapChanged += fps => Application.targetFrameRate = fps;
+            _ui.OnInvertYChanged += inv => _invertY = inv;
+            _ui.OnCheckUpdateRequested += () => _updater?.CheckForUpdates(false);
 
             _hud.OnQualityPresetSelected += idx =>
             {
@@ -796,7 +807,8 @@ namespace Backrooms.Runtime.Level0
             _currentLook = Vector2.Lerp(_currentLook, _targetLook, smoothT);
             if (_currentLook.sqrMagnitude > 0.00001f)
             {
-                _cameraPitch = Mathf.Clamp(_cameraPitch - _currentLook.y, -90f, 90f);
+                float pitchDelta = _invertY ? _currentLook.y : -_currentLook.y;
+                _cameraPitch = Mathf.Clamp(_cameraPitch + pitchDelta, -90f, 90f);
                 _headMountTf.localRotation = Quaternion.Euler(_cameraPitch, 0f, 0f);
                 _playerTf.Rotate(Vector3.up * _currentLook.x);
             }
