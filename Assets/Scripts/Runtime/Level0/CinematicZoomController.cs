@@ -59,6 +59,22 @@ namespace Backrooms.Runtime.Level0
             }
         }
 
+        public void ResetZoomImmediate()
+        {
+            _isHoldingZoom = false;
+            _holdFingerId = -1;
+            _lastTapTime = -10f;
+            _lastTapSide = -1;
+            _zoomProgress = 0f;
+            _wasHolding = false;
+            if (zoomInAudioSource != null) zoomInAudioSource.Stop();
+            if (zoomOutAudioSource != null) zoomOutAudioSource.Stop();
+            if (_cam != null)
+            {
+                _cam.fieldOfView = normalFov;
+            }
+        }
+
         private void Update()
         {
             if (_cam == null) return;
