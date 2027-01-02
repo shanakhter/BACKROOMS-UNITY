@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using EasyBackrooms;
+using EasyBackrooms.Editor;
 using SteamAudio;
 using UnityEditor;
 using UnityEditor.Build;
@@ -82,6 +84,7 @@ namespace Backrooms.Editor
 
             GameObject genGo = new GameObject("A24WorldGenerator");
             A24WorldGenerator gen = genGo.AddComponent<A24WorldGenerator>();
+            BuildEasyBackroomsStack(gen, a24Mats, out BackroomsProfile ebProfile);
             gen.liminalWorldShader = Shader.Find("Unlisted/LiminalWorldMap");
             gen.dustMotesShader = Shader.Find("Unlisted/DustMotes");
             gen.wallMat = a24Mats.WallMat;
@@ -119,12 +122,12 @@ namespace Backrooms.Editor
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
-            RunT109AssertionsOrThrow(a24Mats, vhsUberMat, director);
+            RunT109AssertionsOrThrow(gen, ebProfile, vhsUberMat, director);
 
-            Debug.Log("=== [PHASE 5 / T-109 PRE-BUILD VERIFICATION PASSED] ===");
-            Debug.Log($"  Engine=Continuous A24 (128x128m, 256x256 lightmap, ZERO pop-in, y=0 NavMesh)");
-            Debug.Log($"  WorldShader={gen.liminalWorldShader?.name} | RealBacteriaGLB={usingRealBacteriaGlb} (3.65m uniform)");
-            Debug.Log($"  Multiplayer=UGS Sessions + NGO 2.4 + Vivox 16.8 (ZERO Token Key, ZERO uGUI)");
+            Debug.Log("=== [EASYBACKROOMS FULL PC FORWARD+ SWAP PASSED] ===");
+            Debug.Log($"  Engine=EasyBackrooms Fixed 3x3 (168x168m, wallHeight={ebProfile.wallHeight:F2}m, Forward+ HDR, Soft Shadows + SSAO, y=0 NavMesh)");
+            Debug.Log($"  RealBacteriaGLB={usingRealBacteriaGlb} (3.65m uniform, URP/Lit shadows ON) | BuzzClip={gen.lightManager?.buzz != null}");
+            Debug.Log($"  Multiplayer=UGS Sessions + NGO 3.3.1 + Vivox 16.8 (ZERO Token Key, ZERO uGUI)");
             Debug.Log($"  AndroidManifest=RECORD_AUDIO+INTERNET+MODIFY_AUDIO_SETTINGS verified");
             Debug.Log($"  AudioDiskMB={MeasureDirSizeMb("Assets/Resources/Audio"):F2} MB (budget <= 12.00 MB) | Footsteps={ctrl.footstepClips.Length}");
             Debug.Log($"  VHS Single-Pass Shader: Uber={vhsUberMat != null} ({vhsUberMat?.shader?.name})");
@@ -146,34 +149,135 @@ namespace Backrooms.Editor
             Debug.Log($"[Backrooms: Unlisted] APK built successfully ({report.summary.totalSize} bytes) at: {outputPath}");
         }
 
+        private static void BuildEasyBackroomsStack(A24WorldGenerator gen, A24MaterialSet a24Mats, out BackroomsProfile profile)
+        {
+            const string ebDir = "Assets/Generated/EasyBackrooms";
+            Directory.CreateDirectory(ebDir);
+            string profilePath = $"{ebDir}/BackroomsProfile.asset";
+            string themePath = $"{ebDir}/BackroomsTheme.asset";
+            string randFlickerPath = $"{ebDir}/RandomFlicker.asset";
+            string boFlickerPath = $"{ebDir}/UnlistedBlackoutFlicker.asset";
+
+            if (AssetDatabase.LoadAssetAtPath<BackroomsProfile>(profilePath) != null)
+                AssetDatabase.DeleteAsset(profilePath);
+            if (AssetDatabase.LoadAssetAtPath<BackroomsTheme>(themePath) != null)
+                AssetDatabase.DeleteAsset(themePath);
+
+            profile = DefaultProfileMenu.CreateProfile(profilePath);
+            profile.chunkCells = 16;
+            profile.cellSize = 3.5f;
+            profile.wallHeight = 4.65f; // Keeps 3.65m Bacteria.glb cleanly under ceiling with 1.0m headroom!
+            EditorUtility.SetDirty(profile);
+
+            BackroomsTheme theme = DefaultThemeMenu.CreateTheme(themePath);
+
+            RandomFlicker rf = AssetDatabase.LoadAssetAtPath<RandomFlicker>(randFlickerPath);
+            if (rf == null)
+            {
+                rf = ScriptableObject.CreateInstance<RandomFlicker>();
+                AssetDatabase.CreateAsset(rf, randFlickerPath);
+            }
+
+            UnlistedBlackoutFlicker bof = AssetDatabase.LoadAssetAtPath<UnlistedBlackoutFlicker>(boFlickerPath);
+            if (bof == null)
+            {
+                bof = ScriptableObject.CreateInstance<UnlistedBlackoutFlicker>();
+                AssetDatabase.CreateAsset(bof, boFlickerPath);
+            }
+            bof.baseFlicker = rf;
+            bof.minWorldZ = 0f;
+            bof.maxWorldZ = A24WorldGenerator.FixedChunkGrid.y * profile.ChunkWorldSize;
+            EditorUtility.SetDirty(bof);
+            AssetDatabase.SaveAssets();
+
+            GameObject worldGo = new GameObject("EasyBackroomsWorld");
+            worldGo.transform.SetParent(gen.transform, false);
+            BackroomsWorld world = worldGo.AddComponent<BackroomsWorld>();
+            world.profile = profile;
+            world.theme = theme;
+            world.mode = WorldMode.Fixed;
+            world.size = A24WorldGenerator.FixedChunkGrid;
+            world.sealEdges = true;
+            world.buildOnStart = false;
+
+            GameObject lightsGo = new GameObject("EasyBackroomsLights");
+            lightsGo.transform.SetParent(gen.transform, false);
+            PanelLightManager lm = lightsGo.AddComponent<PanelLightManager>();
+            lm.world = world;
+            lm.maxLights = 32;
+            lm.shadowedLights = 2;
+            lm.lightDistance = 24f;
+            lm.fadeStart = 0.65f;
+            lm.lightColor = new Color(1f, 0.90f, 0.66f);
+            lm.intensity = 4.8f; // Scaled cleanly for 4.65m ceilings!
+            lm.range = 11.5f;
+            lm.spotAngle = 160f;
+            lm.innerSpotAngle = 70f;
+            lm.shadowStrength = 0.85f;
+            lm.flicker = bof;
+            lm.buzz = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/EasyBackrooms/Art/Audio/backrooms_buzz.ogg")
+                ?? AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Audio/Ambience/BallastHum_01.ogg");
+            lm.maxBuzzSources = 2;
+            lm.volume = 0.045f;
+
+            GameObject atmoGo = new GameObject("EasyBackroomsAtmosphere");
+            atmoGo.transform.SetParent(gen.transform, false);
+            BackroomsAtmosphere atmo = atmoGo.AddComponent<BackroomsAtmosphere>();
+            atmo.fog = true;
+            atmo.fogColor = new Color(0.24f, 0.21f, 0.09f);
+            atmo.fogDensity = 0.024f;
+            atmo.setAmbient = true;
+            atmo.floorAmbient = new Color(0.16f, 0.14f, 0.06f);
+            atmo.wallAmbient = new Color(0.26f, 0.22f, 0.09f);
+            atmo.ceilingAmbient = new Color(0.34f, 0.29f, 0.13f);
+            atmo.reflectionIntensity = 0.15f;
+            atmo.matchCameraBackground = true;
+            atmo.Apply();
+
+            gen.backroomsWorld = world;
+            gen.lightManager = lm;
+            gen.atmosphere = atmo;
+            gen.blackoutFlicker = bof;
+            gen.baseFlickerPattern = rf;
+            Debug.Log($"[EasyBackrooms] Wired Fixed {world.size.x}x{world.size.y} world, Forward+ PanelLightManager (lights={lm.maxLights}, shadows={lm.shadowedLights}), Atmosphere & BlackoutFlicker.");
+        }
+
         private static A24MaterialSet BuildA24Materials()
         {
-            Shader worldSh = Shader.Find("Unlisted/LiminalWorldMap");
-            if (worldSh == null)
-                throw new Exception("[T-109] Shader 'Unlisted/LiminalWorldMap' failed to compile or was not found!");
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Universal Render Pipeline/Simple Lit");
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Universal Render Pipeline/Simple Lit");
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit") ?? urpLit;
 
-            Texture2D wallTex = LoadLiminalityTex("WallTexture_LVL0.png");
-            Texture2D wallNm = LoadLiminalityTex("WallTexture_NM_0.png");
-            Texture2D carpetTex = LoadLiminalityTex("backrooms_ground.png");
-            Texture2D carpetNm = LoadLiminalityTex("CarpetTexture_NM.png");
-            Texture2D roofTex = LoadLiminalityTex("RoofTexture.png");
-            Texture2D roofNm = LoadLiminalityTex("RoofTexture_MN.png");
             Texture2D concTex = LoadLiminalityTex("enduit_004.png");
             Texture2D doorTex = LoadLiminalityTex("Old_white_wooden_doort_BaseColor.png");
 
             A24MaterialSet s = new A24MaterialSet
             {
-                WallMat = MakeWorldMat("M_A24_Wall", worldSh, wallTex, wallNm, new Color(0.98f, 0.96f, 0.90f), 0.12f, 0.42f, 1.0f, 0.0f),
-                CarpetMat = MakeWorldMat("M_A24_Carpet", worldSh, carpetTex, carpetNm, new Color(0.96f, 0.95f, 0.90f), 0.08f, 0.36f, 0.0f, 0.0f),
-                RoofMat = MakeWorldMat("M_A24_Roof", worldSh, roofTex, roofNm, new Color(0.96f, 0.96f, 0.97f), 0.08f, 0.34f, 0.0f, 0.14f),
-                DoorWoodMat = MakeWorldMat("M_A24_Door", worldSh, doorTex, null, new Color(0.90f, 0.89f, 0.85f), 0.14f, 0.0f, 1.0f, 0.0f),
-                ConcreteMat = MakeWorldMat("M_A24_Concrete", worldSh, concTex, null, new Color(0.58f, 0.59f, 0.57f), 0.06f, 0f, 1.0f, 0.0f),
+                WallMat = null,
+                CarpetMat = null,
+                RoofMat = null,
+                DoorWoodMat = MakeUrpLitExitMat("M_A24_Door", urpLit, doorTex, new Color(0.90f, 0.89f, 0.85f), 0.18f),
+                ConcreteMat = MakeUrpLitExitMat("M_A24_Concrete", urpLit, concTex, new Color(0.58f, 0.59f, 0.57f), 0.10f),
                 DiffuserLitMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Lit.mat", unlit, new Color(0.985f, 0.960f, 0.865f, 1f)),
                 DiffuserDarkMat = MakeUnlitMat($"{A24MatsDir}/M_A24_Diffuser_Dark.mat", unlit, new Color(0.08f, 0.08f, 0.07f, 1f))
             };
             AssetDatabase.SaveAssets();
             return s;
+        }
+
+        private static Material MakeUrpLitExitMat(string name, Shader sh, Texture2D albedo, Color tint, float smooth)
+        {
+            string path = $"{A24MatsDir}/{name}.mat";
+            Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m == null) m = new Material(sh);
+            else m.shader = sh;
+            m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Metallic", 0.0f);
+            m.SetFloat("_Smoothness", smooth);
+            if (albedo != null) m.SetTexture("_BaseMap", albedo);
+            m.DisableKeyword("_NORMALMAP");
+            m.DisableKeyword("_METALLICSPECGLOSSMAP");
+            SaveMat(m, path);
+            return m;
         }
 
         private static Texture2D LoadLiminalityTex(string name)
@@ -211,24 +315,24 @@ namespace Backrooms.Editor
             return m;
         }
 
-        private static void RunT109AssertionsOrThrow(A24MaterialSet mats, Material vhsUberMat, UnlistedHorrorDirector director)
+        private static void RunT109AssertionsOrThrow(A24WorldGenerator gen, BackroomsProfile profile, Material vhsUberMat, UnlistedHorrorDirector director)
         {
-            if (mats.WallMat == null || mats.CarpetMat == null || mats.RoofMat == null || mats.WallMat.shader.name != "Unlisted/LiminalWorldMap")
-                throw new Exception("[T-109 ASSERT] Core A24 LiminalWorldMap materials missing!");
-            if (RenderSettings.ambientIntensity > 0.0001f || RenderSettings.fog)
-                throw new Exception("[T-109 ASSERT] ambientIntensity must be 0 and fog must be false!");
+            if (gen == null || gen.backroomsWorld == null || gen.lightManager == null || gen.atmosphere == null || profile == null || gen.backroomsWorld.theme == null)
+                throw new Exception("[EasyBackrooms ASSERT] BackroomsWorld/PanelLightManager/BackroomsAtmosphere/profile/theme missing!");
+            if (profile.wallHeight < 4.0f)
+                throw new Exception($"[EasyBackrooms ASSERT] wallHeight too low for 3.65m Bacteria.glb: {profile.wallHeight:F2}m");
             if (director == null || director.primaryEntity == null || director.primaryEntity.gameObject.activeSelf)
-                throw new Exception("[T-109 ASSERT] HorrorDirector invalid or Stalker_Entity started active!");
+                throw new Exception("[EasyBackrooms ASSERT] HorrorDirector invalid or Stalker_Entity started active!");
             if (vhsUberMat == null || vhsUberMat.shader == null || vhsUberMat.shader.name != "Hidden/Unlisted/VhsUber")
-                throw new Exception("[T-109 ASSERT] M_UnlistedVhsUber.mat missing!");
+                throw new Exception("[EasyBackrooms ASSERT] M_UnlistedVhsUber.mat missing!");
             if (File.ReadAllText("Packages/manifest.json").Contains("com.unity.ugui"))
-                throw new Exception("[T-109 ASSERT] com.unity.ugui must NOT be present!");
+                throw new Exception("[EasyBackrooms ASSERT] com.unity.ugui must NOT be present!");
             string manifest = File.ReadAllText("Assets/Plugins/Android/AndroidManifest.xml");
             if (!manifest.Contains("RECORD_AUDIO") || !manifest.Contains("INTERNET") || !manifest.Contains("MODIFY_AUDIO_SETTINGS"))
-                throw new Exception("[T-109 ASSERT] AndroidManifest.xml missing required voice/network permissions!");
+                throw new Exception("[EasyBackrooms ASSERT] AndroidManifest.xml missing required voice/network permissions!");
             float audioMb = MeasureDirSizeMb("Assets/Resources/Audio");
             if (audioMb > 12.0f)
-                throw new Exception($"[T-109 ASSERT] Audio disk budget exceeded: {audioMb:F2} MB > 12.0 MB!");
+                throw new Exception($"[EasyBackrooms ASSERT] Audio disk budget exceeded: {audioMb:F2} MB > 12.0 MB!");
         }
 
         private static GameObject BuildLowPolyHazmatPlayerPrefab()
@@ -269,26 +373,24 @@ namespace Backrooms.Editor
 
             if (hazmatLod0 != null)
             {
-                // CRITICAL LIGHTING FIX: Use Unlisted/LiminalWorldMap (NOT URP/Lit!) because ambientIntensity=0;
-                // URP/Lit turned the entire suit/legs/hood pure #000000 outside the torch cone!
-                Shader worldSh = Shader.Find("Unlisted/LiminalWorldMap") ?? simpleLit;
-                Material nbcSuitMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", worldSh,
+                // Full EasyBackrooms Forward+ swap: URP/Lit responds to real-time SpotLights, soft shadows & Trilight ambient!
+                Shader urpLitSh = Shader.Find("Universal Render Pipeline/Lit") ?? simpleLit;
+                Material nbcSuitMat = BuildHazmatUrpLitMaterial($"{A24MatsDir}/M_Hazmat_NBC_Suit.mat", urpLitSh,
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_Normal.png",
                     "Assets/Resources/Models/Player/Textures/HazmatSuit_MetallicSmooth.png",
-                    new Color(0.98f, 0.96f, 0.90f, 1f), 0.26f, 0.85f);
-                Material nbcMaskMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", worldSh,
+                    new Color(0.98f, 0.96f, 0.90f, 1f), 0.28f, 0.85f);
+                Material nbcMaskMat = BuildHazmatUrpLitMaterial($"{A24MatsDir}/M_Hazmat_NBC_GasMask.mat", urpLitSh,
                     "Assets/Resources/Models/Player/Textures/GasMask_BaseColor.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_Normal.png",
                     "Assets/Resources/Models/Player/Textures/GasMask_MetallicSmooth.png",
-                    new Color(0.92f, 0.92f, 0.92f, 1f), 0.22f, 0.85f);
-                // See-through dark smoked-gray glass visor (sleek dark polycarbonate, full black gas mask clearly visible inside!)
+                    new Color(0.92f, 0.92f, 0.92f, 1f), 0.26f, 0.85f);
                 Material nbcGlassMat = BuildHazmatSmokedGlassMaterial($"{A24MatsDir}/M_Hazmat_NBC_Glass.mat", unlit,
                     new Color(0.03f, 0.035f, 0.045f, 0.46f));
-                Material nbcBootsMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", worldSh,
-                    null, null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.24f, 0f);
-                Material nbcGlovesMat = BuildHazmatWorldMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", worldSh,
-                    null, null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.28f, 0f);
+                Material nbcBootsMat = BuildHazmatUrpLitMaterial($"{A24MatsDir}/M_Hazmat_NBC_Boots.mat", urpLitSh,
+                    null, null, null, new Color(0.08f, 0.08f, 0.08f, 1f), 0.26f, 0f);
+                Material nbcGlovesMat = BuildHazmatUrpLitMaterial($"{A24MatsDir}/M_Hazmat_NBC_Gloves.mat", urpLitSh,
+                    null, null, null, new Color(0.09f, 0.09f, 0.10f, 1f), 0.30f, 0f);
                 // Phase-6b fix: Double-sided Cull Off strictly on Hazmat suit & gas mask so inside of hood is NEVER see-through!
                 nbcSuitMat.SetFloat("_Cull", 0f);
                 SaveMat(nbcSuitMat, $"{A24MatsDir}/M_Hazmat_NBC_Suit.mat");
@@ -448,11 +550,11 @@ namespace Backrooms.Editor
             return saved;
         }
 
-        private static Material BuildHazmatWorldMaterial(string matPath, Shader worldSh, string basePath, string normPath, string metallicSmoothPath, Color tint, float smooth, float bumpScale)
+        private static Material BuildHazmatUrpLitMaterial(string matPath, Shader urpLitSh, string basePath, string normPath, string metallicSmoothPath, Color tint, float smooth, float bumpScale)
         {
             Material m = AssetDatabase.LoadAssetAtPath<Material>(matPath);
-            if (m == null) m = new Material(worldSh);
-            else m.shader = worldSh;
+            if (m == null) m = new Material(urpLitSh);
+            else m.shader = urpLitSh;
 
             Texture2D baseTex = !string.IsNullOrEmpty(basePath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(basePath) : null;
             Texture2D normTex = !string.IsNullOrEmpty(normPath) ? AssetDatabase.LoadAssetAtPath<Texture2D>(normPath) : null;
@@ -460,19 +562,20 @@ namespace Backrooms.Editor
 
             m.SetColor("_BaseColor", tint);
             m.SetFloat("_Metallic", 0.0f);
-            m.SetFloat("_Smoothness", smooth);
-            m.SetFloat("_WallHeightRef", A24WorldPlan.StdCeilingY);
-            m.SetFloat("_UseVerticalAO", 0.0f);
-            m.SetFloat("_CeilingLift", 0.0f);
             m.SetTexture("_BaseMap", baseTex);
             if (msTex != null)
             {
                 m.SetTexture("_MetallicGlossMap", msTex);
-                m.EnableKeyword("_METALLICGLOSSMAP");
+                m.SetFloat("_SmoothnessTextureChannel", 0f);
+                m.SetFloat("_Smoothness", 1.0f);
+                m.EnableKeyword("_METALLICSPECGLOSSMAP");
+                m.DisableKeyword("_METALLICGLOSSMAP");
             }
             else
             {
                 m.SetTexture("_MetallicGlossMap", null);
+                m.SetFloat("_Smoothness", smooth);
+                m.DisableKeyword("_METALLICSPECGLOSSMAP");
                 m.DisableKeyword("_METALLICGLOSSMAP");
             }
             if (normTex != null && bumpScale > 0.001f)
@@ -488,7 +591,7 @@ namespace Backrooms.Editor
             }
             m.enableInstancing = false;
             SaveMat(m, matPath);
-            Debug.Log($"[Phase-6c][HazmatPBR] '{Path.GetFileName(matPath)}' base={baseTex != null} norm={normTex != null} metallicSmooth={msTex != null}");
+            Debug.Log($"[EasyBackrooms][HazmatURPLit] '{Path.GetFileName(matPath)}' base={baseTex != null} norm={normTex != null} metallicSmooth={msTex != null}");
             return m;
         }
 
@@ -529,8 +632,8 @@ namespace Backrooms.Editor
             for (int i = 0; i < rends.Length; i++)
             {
                 Renderer r = rends[i];
-                r.shadowCastingMode = ShadowCastingMode.Off;
-                r.receiveShadows = false;
+                r.shadowCastingMode = ShadowCastingMode.On;
+                r.receiveShadows = true;
                 Mesh mesh = null;
                 if (r is SkinnedMeshRenderer smr) { smr.updateWhenOffscreen = true; mesh = smr.sharedMesh; }
                 else mesh = r.GetComponent<MeshFilter>()?.sharedMesh;
@@ -697,9 +800,9 @@ namespace Backrooms.Editor
         private static UnlistedHorrorDirector BuildHorrorDirectorAndStalker(out bool usingRealGlb)
         {
             usingRealGlb = false;
-            Shader simpleLit = Shader.Find("Universal Render Pipeline/Simple Lit") ?? Shader.Find("Universal Render Pipeline/Lit");
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Universal Render Pipeline/Simple Lit");
             Directory.CreateDirectory("Assets/LiminalityPort/Materials");
-            Material wireMat = GetOrCreateSimpleMat("Assets/LiminalityPort/Materials/M_Stalker_Wire.mat", simpleLit, new Color(0.025f, 0.025f, 0.022f, 1f), 0.04f);
+            Material wireMat = GetOrCreateSimpleMat("Assets/LiminalityPort/Materials/M_Stalker_Wire.mat", urpLit, new Color(0.025f, 0.025f, 0.022f, 1f), 0.04f);
 
             GameObject dirGo = new GameObject("UnlistedHorrorDirector");
             UnlistedHorrorDirector director = dirGo.AddComponent<UnlistedHorrorDirector>();
@@ -733,8 +836,8 @@ namespace Backrooms.Editor
                 for (int ri = 0; ri < rends.Length; ri++)
                 {
                     Renderer r = rends[ri];
-                    r.shadowCastingMode = ShadowCastingMode.Off;
-                    r.receiveShadows = false;
+                    r.shadowCastingMode = ShadowCastingMode.On;
+                    r.receiveShadows = true;
                     r.forceRenderingOff = false;
                     if (r is SkinnedMeshRenderer smr && smr.sharedMesh != null)
                     {
@@ -763,8 +866,8 @@ namespace Backrooms.Editor
 
                         string safeMatPath = $"Assets/LiminalityPort/Materials/M_Bacteria_Mat_{ri}_{mi}.mat";
                         Material m = AssetDatabase.LoadAssetAtPath<Material>(safeMatPath);
-                        if (m == null) m = new Material(simpleLit);
-                        else m.shader = simpleLit;
+                        if (m == null) m = new Material(urpLit);
+                        else m.shader = urpLit;
                         // Dark matte charcoal (not invisible 0,0,0!) so silhouette catches flashlight & lit halls clearly!
                         m.SetColor("_BaseColor", baseTex != null ? Color.white : new Color(0.11f, 0.10f, 0.09f, 1f));
                         if (baseTex != null) m.SetTexture("_BaseMap", baseTex);
@@ -803,7 +906,7 @@ namespace Backrooms.Editor
             }
 
             // Ground contact shadow quad under Bacteria so its spider legs anchor cleanly to carpet!
-            Shader unlitShadow = Shader.Find("Universal Render Pipeline/Unlit") ?? simpleLit;
+            Shader unlitShadow = Shader.Find("Universal Render Pipeline/Unlit") ?? urpLit;
             AddGroundContactShadow(entity.transform, 1.38f, 0.54f, unlitShadow);
 
             director.primaryEntity = ai;

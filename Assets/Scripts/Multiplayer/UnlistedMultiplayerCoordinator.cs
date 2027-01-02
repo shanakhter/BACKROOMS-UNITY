@@ -524,29 +524,8 @@ namespace Backrooms.Unlisted.Multiplayer
 
         private Vector3 ComputeSlotSpawn(UnlistedMultiplayerMode mode, byte slot)
         {
-            if (_worldGen == null || _worldGen.ActivePlan == null) return Vector3.up;
-            A24WorldPlan plan = _worldGen.ActivePlan;
-            if (mode == UnlistedMultiplayerMode.Blackout || slot <= 1)
-                return plan.spawnWorldPos + new Vector3((slot - 1) * 0.9f, 0f, 0f);
-
-            // Deterministically scatter units across open cells >= 36m apart from spawn & exit
-            int chosenX = plan.spawnCellX;
-            int chosenZ = plan.spawnCellZ;
-            int stride = 11 * slot;
-            for (int i = 0; i < plan.cellOpen.Length; i++)
-            {
-                int idx = (stride * 37 + i * 19) % plan.cellOpen.Length;
-                if (!plan.cellOpen[idx]) continue;
-                Vector3 wp = A24WorldPlan.CellCenterToWorld(idx % A24WorldPlan.GridSize, idx / A24WorldPlan.GridSize);
-                if (Vector3.Distance(wp, plan.spawnWorldPos) >= 36f &&
-                    Vector3.Distance(wp, plan.exitDoorWorldPos) >= 24f)
-                {
-                    chosenX = idx % A24WorldPlan.GridSize;
-                    chosenZ = idx / A24WorldPlan.GridSize;
-                    break;
-                }
-            }
-            return A24WorldPlan.CellCenterToWorld(chosenX, chosenZ) + new Vector3(0f, 1.0f, 0f);
+            if (_worldGen == null) return Vector3.up;
+            return _worldGen.GetScatteredSpawnPosition(mode != UnlistedMultiplayerMode.Blackout, slot);
         }
 
         private void HandleMatchStarted()
