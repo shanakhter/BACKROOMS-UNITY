@@ -523,30 +523,6 @@ namespace Backrooms.Runtime.World.A24
             int latX = Mathf.Abs(perpXZ.x) >= Mathf.Abs(perpXZ.z) ? 1 : 0;
             int latZ = latX == 1 ? 0 : 1;
 
-            if (_usePhysicsFallback)
-            {
-                Vector3 fwdNorm = obsFwdXZ.normalized;
-                for (int attempt = 0; attempt < 6; attempt++)
-                {
-                    float ang = UnityEngine.Random.Range(-0.45f, 0.45f);
-                    Vector3 backDir = -(Quaternion.Euler(0f, ang * Mathf.Rad2Deg, 0f) * fwdNorm);
-                    float dist = UnityEngine.Random.Range(3.5f, 5.5f);
-                    Vector3 cand = new Vector3(playerWorldPos.x, 0.85f, playerWorldPos.z) + backDir * dist;
-                    if (!HasClearWorldLineOfSight(new Vector3(playerWorldPos.x, 0.85f, playerWorldPos.z), cand))
-                        continue;
-                    if (!Physics.Raycast(cand, Vector3.down, 1.5f, ~0, QueryTriggerInteraction.Ignore))
-                        continue;
-                    _footstepSource.transform.position = new Vector3(cand.x, 0.15f, cand.z);
-                    _footstepsRemaining = UnityEngine.Random.Range(2, 4);
-                    PlayNextBehindFootstep();
-                    _footstepsRemaining--;
-                    _active = ActiveAnomaly.BehindFootsteps;
-                    _phaseTimer = 0.36f;
-                    return true;
-                }
-                return false;
-            }
-
             A24WorldPlan.WorldToCell(playerWorldPos.x, playerWorldPos.z, out int px, out int pz);
             int minX = Mathf.Max(2, px - 12);
             int maxX = Mathf.Min(A24WorldPlan.GridSize - 3, px + 12);

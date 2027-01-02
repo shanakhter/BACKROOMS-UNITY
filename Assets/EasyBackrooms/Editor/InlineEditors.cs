@@ -11,7 +11,7 @@ namespace EasyBackrooms.Editor
         {
             if (asset == null) return false;
 
-            string key = "EasyBackrooms.Fold." + asset.GetInstanceID();
+            string key = "EasyBackrooms.Fold." + asset.GetEntityId();
             bool open = SessionState.GetBool(key, false);
             string label = $"{asset.name}   ({ObjectNames.NicifyVariableName(asset.GetType().Name)})";
 
