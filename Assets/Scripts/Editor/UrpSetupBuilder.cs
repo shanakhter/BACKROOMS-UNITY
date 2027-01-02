@@ -60,15 +60,6 @@ namespace Backrooms.Editor
                 "URP_A71_Balanced",
                 "Renderer_A71_Balanced",
                 renderScale: 0.80f,
-                msaa: 1,
-                shadowAtlas: 1024,
-                shadowTierHigh: 512,
-                softShadowQuality: 1,
-                shadowDist: 28f,
-                ssaoActive: false,
-                ssaoDownsample: true,
-                ssaoSource: 0,
-                ssaoSamples: 0,
                 vhsUberMaterial,
                 out balancedRd);
 
@@ -77,16 +68,7 @@ namespace Backrooms.Editor
                 HighRendererPath,
                 "URP_A71_High",
                 "Renderer_A71_High",
-                renderScale: 0.90f,
-                msaa: 2,
-                shadowAtlas: 2048,
-                shadowTierHigh: 512,
-                softShadowQuality: 2,
-                shadowDist: 34f,
-                ssaoActive: true,
-                ssaoDownsample: true,
-                ssaoSource: 0,
-                ssaoSamples: 0,
+                renderScale: 0.95f,
                 vhsUberMaterial,
                 out highRd);
 
@@ -96,15 +78,6 @@ namespace Backrooms.Editor
                 "URP_Showcase_Ultra",
                 "Renderer_Showcase_Ultra",
                 renderScale: 1.00f,
-                msaa: 4,
-                shadowAtlas: 4096,
-                shadowTierHigh: 1024,
-                softShadowQuality: 3,
-                shadowDist: 50f,
-                ssaoActive: true,
-                ssaoDownsample: false,
-                ssaoSource: 1,
-                ssaoSamples: 0,
                 vhsUberMaterial,
                 out ultraRd);
 
@@ -120,7 +93,7 @@ namespace Backrooms.Editor
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            Debug.Log($"[EasyBackrooms][URP] Forward+ HDR presets built (0.80x/MSAA1/1024/SSAO-off | 0.90x/MSAA2/2048/SSAO-low | 1.00x/MSAA4/4096/SSAO-PC) | Falloff={falloffLog}");
+            Debug.Log($"[T-106][URP] Forward SDR presets built (0.80x / 0.95x / 1.00x, HDR=OFF, Depth=OFF, Opaque=OFF, MSAA=1, Shadows=OFF, SSAO=OFF, Decals=OFF) | Falloff={falloffLog}");
             return bundle;
         }
 
@@ -294,15 +267,6 @@ namespace Backrooms.Editor
             string assetName,
             string rendererName,
             float renderScale,
-            int msaa,
-            int shadowAtlas,
-            int shadowTierHigh,
-            int softShadowQuality,
-            float shadowDist,
-            bool ssaoActive,
-            bool ssaoDownsample,
-            int ssaoSource,
-            int ssaoSamples,
             Material vhsUberMaterial,
             out UniversalRendererData rendererData)
         {
@@ -313,13 +277,11 @@ namespace Backrooms.Editor
 
             rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
             rendererData.name = rendererName;
-            rendererData.renderingMode = RenderingMode.ForwardPlus;
+            rendererData.renderingMode = RenderingMode.Forward;
             rendererData.depthPrimingMode = DepthPrimingMode.Disabled;
             rendererData.copyDepthMode = CopyDepthMode.AfterOpaques;
             rendererData.intermediateTextureMode = IntermediateTextureMode.Auto;
             AssetDatabase.CreateAsset(rendererData, rendererPath);
-
-            AddSsaoFeatureSafe(rendererData, ssaoActive, ssaoDownsample, ssaoSource, ssaoSamples);
 
             if (vhsUberMaterial != null)
             {
@@ -332,31 +294,25 @@ namespace Backrooms.Editor
             UniversalRenderPipelineAsset urp = UniversalRenderPipelineAsset.Create(rendererData);
             urp.name = assetName;
             urp.renderScale = renderScale;
-            urp.shadowDistance = shadowDist;
+            urp.shadowDistance = 0f;
             urp.shadowCascadeCount = 1;
-            urp.supportsHDR = true;
-            urp.msaaSampleCount = msaa;
+            urp.supportsHDR = false;
+            urp.msaaSampleCount = 1;
             urp.useSRPBatcher = true;
             urp.supportsCameraOpaqueTexture = false;
-            urp.supportsCameraDepthTexture = true;
+            urp.supportsCameraDepthTexture = false;
 
             SerializedObject so = new SerializedObject(urp);
             SetIntProp(so, "m_UpscalingFilter", 0);
             SetIntProp(so, "m_StoreActionsOptimization", 0);
             SetIntProp(so, "m_MainLightRenderingMode", 0);
             SetBoolProp(so, "m_MainLightShadowsSupported", false);
-            SetIntProp(so, "m_MainLightShadowmapResolution", 512);
-            SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // Forward+ PerPixel clustered panel lights
-            SetIntProp(so, "m_AdditionalLightsPerObjectLimit", 8);
-            SetBoolProp(so, "m_AdditionalLightShadowsSupported", true);
-            SetBoolProp(so, "m_SoftShadowsSupported", true);
-            SetIntProp(so, "m_AdditionalLightsShadowmapResolution", shadowAtlas);
-            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierLow", 256);
-            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierMedium", 512);
-            SetIntProp(so, "m_AdditionalLightsShadowResolutionTierHigh", shadowTierHigh);
-            SetIntProp(so, "m_AdditionalLightsCookieResolution", 512);
-            SetIntProp(so, "m_SoftShadowQuality", softShadowQuality);
-            SetIntProp(so, "m_ColorGradingMode", 1); // HDR
+            SetIntProp(so, "m_MainLightShadowmapResolution", 256);
+            SetIntProp(so, "m_AdditionalLightsRenderingMode", 1); // PerPixel for 1 SpotLight + <=3 zone toggle Points
+            SetBoolProp(so, "m_AdditionalLightShadowsSupported", false);
+            SetIntProp(so, "m_AdditionalLightsShadowmapResolution", 256);
+            SetIntProp(so, "m_AdditionalLightsCookieResolution", 256);
+            SetIntProp(so, "m_SoftShadowQuality", 0);
             SetIntProp(so, "m_VolumeFrameworkUpdateMode", 1); // ViaScripting
             SetBoolProp(so, "m_EnableLODCrossFade", false);
             SetIntProp(so, "m_DefaultRendererIndex", 0);
@@ -365,42 +321,6 @@ namespace Backrooms.Editor
             AssetDatabase.CreateAsset(urp, assetPath);
             EditorUtility.SetDirty(urp);
             return urp;
-        }
-
-        private static void AddSsaoFeatureSafe(UniversalRendererData rendererData, bool active, bool downsample, int source, int samples)
-        {
-            Type ssaoType = typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-            if (ssaoType == null)
-            {
-                Debug.LogWarning("[EasyBackrooms][URP] ScreenSpaceAmbientOcclusion type not found; skipping SSAO feature.");
-                return;
-            }
-            if (!(ScriptableObject.CreateInstance(ssaoType) is ScriptableRendererFeature ssao))
-                return;
-            ssao.name = "ScreenSpaceAmbientOcclusion";
-            ssao.SetActive(active);
-            AssetDatabase.AddObjectToAsset(ssao, rendererData);
-
-            SerializedObject so = new SerializedObject(ssao);
-            SerializedProperty pInt = so.FindProperty("m_Settings.Intensity");
-            if (pInt != null) pInt.floatValue = 1.6f;
-            SerializedProperty pRad = so.FindProperty("m_Settings.Radius");
-            if (pRad != null) pRad.floatValue = 0.5f;
-            SerializedProperty pDir = so.FindProperty("m_Settings.DirectLightingStrength");
-            if (pDir != null) pDir.floatValue = 0.5f;
-            SerializedProperty pFall = so.FindProperty("m_Settings.Falloff");
-            if (pFall != null) pFall.floatValue = 60f;
-            SerializedProperty pDs = so.FindProperty("m_Settings.Downsample");
-            if (pDs != null) pDs.boolValue = downsample;
-            SerializedProperty pAfter = so.FindProperty("m_Settings.AfterOpaque");
-            if (pAfter != null) pAfter.boolValue = false;
-            SetIntProp(so, "m_Settings.Source", source);
-            SetIntProp(so, "m_Settings.Samples", samples);
-            SetIntProp(so, "m_Settings.BlurQuality", 0);
-            so.ApplyModifiedPropertiesWithoutUndo();
-
-            AttachRendererFeatureToData(rendererData, ssao);
-            EditorUtility.SetDirty(ssao);
         }
 
         private static void AddVhsFullScreenFeature(UniversalRendererData rendererData, Material vhsUberMaterial)
@@ -457,11 +377,11 @@ namespace Backrooms.Editor
             // T-107 SDR Bloom (tight glow on 1:1 square diffusers only, zero corridor blowout)
             Bloom bloom = profile.Add<Bloom>(true);
             bloom.threshold.overrideState = true;
-            bloom.threshold.value = 1.15f;
+            bloom.threshold.value = 0.96f;
             bloom.intensity.overrideState = true;
-            bloom.intensity.value = 0.28f;
+            bloom.intensity.value = 0.14f;
             bloom.scatter.overrideState = true;
-            bloom.scatter.value = 0.52f;
+            bloom.scatter.value = 0.45f;
             bloom.highQualityFiltering.overrideState = true;
             bloom.highQualityFiltering.value = false;
             bloom.downscale.overrideState = true;

@@ -7,7 +7,6 @@ using Backrooms.Core.Content;
 using Backrooms.Core.Math;
 using Backrooms.Runtime.World.A24;
 using Backrooms.Unlisted.Multiplayer;
-using EasyBackrooms;
 
 namespace Backrooms.Editor
 {
@@ -33,8 +32,7 @@ namespace Backrooms.Editor
             TestFlashlightBeamEvaluator();
             TestAnomalyCandidateEvaluator();
             TestMicStatusAndBlackoutBreath();
-            TestEasyBackroomsSeedParityAndConnectivity();
-            Debug.Log("[Backrooms: Unlisted][SelfTest] ALL 19 CORE INVARIANT SUITES PASSED.");
+            Debug.Log("[Backrooms: Unlisted][SelfTest] ALL 18 CORE INVARIANT SUITES PASSED.");
         }
 
         private static void TestDeterministicRng()
@@ -528,35 +526,6 @@ namespace Backrooms.Editor
                     }
                 }
             }
-        }
-
-        private static void TestEasyBackroomsSeedParityAndConnectivity()
-        {
-            BackroomsProfile p = ScriptableObject.CreateInstance<BackroomsProfile>();
-            p.seed = 1337;
-            p.chunkCells = 16;
-            p.cellSize = 3.5f;
-            p.wallHeight = 4.65f;
-            ConnectivityStage conn = ScriptableObject.CreateInstance<ConnectivityStage>();
-            p.stages.Add(conn);
-
-            ChunkLayout a = LayoutGenerator.Generate(p, new Vector2Int(1, 1));
-            ChunkLayout b = LayoutGenerator.Generate(p, new Vector2Int(1, 1));
-            Assert(a.Size == 16 && b.Size == 16, "EasyBackrooms chunk size mismatch.");
-            int openCount = 0;
-            for (int y = 0; y < a.Size; y++)
-            {
-                for (int x = 0; x < a.Size; x++)
-                {
-                    Assert(a.GetCell(x, y) == b.GetCell(x, y), $"EasyBackrooms cell ({x},{y}) non-deterministic!");
-                    Assert(a.GetFlags(x, y) == b.GetFlags(x, y), $"EasyBackrooms flags ({x},{y}) non-deterministic!");
-                    if (a.GetCell(x, y) == CellKind.Open) openCount++;
-                }
-            }
-            Assert(openCount >= 100, $"EasyBackrooms expected >=100 open cells in 16x16 chunk, got {openCount}.");
-            UnityEngine.Object.DestroyImmediate(conn);
-            UnityEngine.Object.DestroyImmediate(p);
-            Debug.Log($"[EasyBackrooms][SelfTest] PASSED seed=1337 chunk=(1,1) open={openCount}");
         }
 
         private static void Assert(bool condition, string message)

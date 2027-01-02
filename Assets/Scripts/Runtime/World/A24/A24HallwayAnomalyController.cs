@@ -26,8 +26,6 @@ namespace Backrooms.Runtime.World.A24
         }
 
         private A24WorldPlan _plan;
-        private List<A24LightSpec> _externalLights;
-        private bool _usePhysicsFallback;
         private Transform _listenerTf;
         private AudioClip _relayClickClip;
         private AudioClip[] _footstepClips;
@@ -166,39 +164,6 @@ namespace Backrooms.Runtime.World.A24
             smr.lightProbeUsage = LightProbeUsage.Off;
             smr.reflectionProbeUsage = ReflectionProbeUsage.Off;
             _shadowGo.SetActive(false);
-        }
-
-        public void InitializeFromWorldPoints(
-            IReadOnlyList<Vector3> lightPoints,
-            Vector3 exitLonePos,
-            Transform worldRoot,
-            Transform audioListener,
-            Material diffuserDarkMat,
-            AudioClip relayClickClip,
-            AudioClip[] footstepClips)
-        {
-            A24WorldPlan synth = new A24WorldPlan();
-            if (lightPoints != null)
-            {
-                for (int i = 0; i < lightPoints.Count; i++)
-                {
-                    Vector3 lp = lightPoints[i];
-                    float dx = lp.x - exitLonePos.x;
-                    float dz = lp.z - exitLonePos.z;
-                    synth.lights.Add(new A24LightSpec
-                    {
-                        position = lp,
-                        color = new Color(1f, 0.9f, 0.66f),
-                        intensity = 3f,
-                        range = 8f,
-                        isLit = true,
-                        isExitLoneLight = (dx * dx + dz * dz) <= 16.0f
-                    });
-                }
-            }
-            _usePhysicsFallback = true;
-            Initialize(synth, worldRoot, audioListener, diffuserDarkMat, relayClickClip, footstepClips);
-            _externalLights = synth.lights;
         }
 
         public void SetFootstepClips(AudioClip[] clips)
@@ -406,30 +371,6 @@ namespace Backrooms.Runtime.World.A24
             if (_footstepSource == null || _footstepClips == null || _footstepClips.Length == 0)
                 return false;
 
-            if (_usePhysicsFallback)
-            {
-                Vector3 fwdNorm = obsFwdXZ.normalized;
-                for (int attempt = 0; attempt < 6; attempt++)
-                {
-                    float ang = UnityEngine.Random.Range(-0.45f, 0.45f);
-                    Vector3 backDir = -(Quaternion.Euler(0f, ang * Mathf.Rad2Deg, 0f) * fwdNorm);
-                    float dist = UnityEngine.Random.Range(3.5f, 5.5f);
-                    Vector3 cand = new Vector3(playerWorldPos.x, 0.85f, playerWorldPos.z) + backDir * dist;
-                    if (!HasClearWorldLineOfSight(new Vector3(playerWorldPos.x, 0.85f, playerWorldPos.z), cand))
-                        continue;
-                    if (!Physics.Raycast(cand, Vector3.down, 1.5f, ~0, QueryTriggerInteraction.Ignore))
-                        continue;
-                    _footstepSource.transform.position = new Vector3(cand.x, 0.15f, cand.z);
-                    _footstepsRemaining = UnityEngine.Random.Range(2, 4);
-                    PlayNextBehindFootstep();
-                    _footstepsRemaining--;
-                    _active = ActiveAnomaly.BehindFootsteps;
-                    _phaseTimer = 0.36f;
-                    return true;
-                }
-                return false;
-            }
-
             A24WorldPlan.WorldToCell(playerWorldPos.x, playerWorldPos.z, out int px, out int pz);
             int minX = Mathf.Max(2, px - 3);
             int maxX = Mathf.Min(A24WorldPlan.GridSize - 3, px + 3);
@@ -488,35 +429,6 @@ namespace Backrooms.Runtime.World.A24
         {
             if (_shadowGo == null)
                 return false;
-
-            if (_usePhysicsFallback)
-            {
-                Vector3 fNorm = obsFwdXZ.normalized;
-                Vector3 pXZ = new Vector3(-fNorm.z, 0f, fNorm.x);
-                for (int attempt = 0; attempt < 8; attempt++)
-                {
-                    float dist = UnityEngine.Random.Range(11f, 22f);
-                    float lat = UnityEngine.Random.Range(-2.5f, 2.5f);
-                    Vector3 center = new Vector3(playerWorldPos.x, 0f, playerWorldPos.z) + fNorm * dist + pXZ * lat;
-                    Vector3 targetEye = new Vector3(center.x, 1.35f, center.z);
-                    if (!HasClearWorldLineOfSight(eyePos, targetEye)) continue;
-                    if (!Physics.Raycast(targetEye, Vector3.down, 2.2f, ~0, QueryTriggerInteraction.Ignore)) continue;
-                    float dirSign = UnityEngine.Random.Range(0, 2) == 0 ? 1f : -1f;
-                    Vector3 moveAxis = pXZ * dirSign;
-                    _shadowStartPos = center - moveAxis * 2.0f;
-                    _shadowEndPos = center + moveAxis * 2.0f;
-                    _shadowDuration = 4.0f / 5.2f;
-                    _shadowElapsed = 0f;
-                    Vector3 fDir = new Vector3(eyePos.x - center.x, 0f, eyePos.z - center.z);
-                    if (fDir.sqrMagnitude > 0.001f)
-                        _shadowGo.transform.rotation = Quaternion.LookRotation(fDir.normalized, Vector3.up);
-                    _shadowGo.transform.position = _shadowStartPos;
-                    _shadowGo.SetActive(true);
-                    _active = ActiveAnomaly.JunctionShadow;
-                    return true;
-                }
-                return false;
-            }
 
             Vector3 fwdNorm = obsFwdXZ.normalized;
             Vector3 perpXZ = new Vector3(-fwdNorm.z, 0f, fwdNorm.x);
@@ -763,8 +675,6 @@ namespace Backrooms.Runtime.World.A24
             _footstepSource = null;
             _footstepOcclusion = null;
             _deadLightFlags = null;
-            _externalLights = null;
-            _usePhysicsFallback = false;
             _plan = null;
         }
     }

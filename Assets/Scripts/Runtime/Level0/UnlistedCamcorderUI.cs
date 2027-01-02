@@ -43,8 +43,6 @@ namespace Backrooms.Runtime.Level0
         public const string PrefsFpsCapKey = "Unlisted_Set_FPS";
         public const string PrefsInvertYKey = "Unlisted_Set_InvY";
         public const string PrefsHudLargeKey = "Unlisted_Set_HudLg";
-        public const string PrefsRealLightsKey = "Unlisted_Set_MaxLights";
-        public const string PrefsPanelShadowsKey = "Unlisted_Set_PanelShd";
         public const string PrefsBestEndlessKey = "Unlisted_Best_Endless_Sec";
         public const string PrefsBestBlackoutKey = "Unlisted_Best_Blackout_Sec";
         public const string PrefsBestDepthKey = "Unlisted_Best_Depth";
@@ -74,8 +72,6 @@ namespace Backrooms.Runtime.Level0
         public event Action<int> OnFpsCapChanged;
         public event Action<bool> OnInvertYChanged;
         public event Action<bool> OnHudLargeChanged;
-        public event Action<int> OnRealLightsChanged;
-        public event Action<int> OnPanelShadowsChanged;
         public event Action OnCheckUpdateRequested;
         public event Action<bool> OnDevOverlayChanged;
         public event Action OnTorchPressed;
@@ -101,9 +97,7 @@ namespace Backrooms.Runtime.Level0
         public int FpsLimit = 60;
         public bool InvertY = false;
         public bool HudLarge = false;
-        public int LiveRealLights = 32;
-        public int LivePanelShadows = 2;
-        public string InstalledVersionLabel = "v0.5.65";
+        public string InstalledVersionLabel = "v0.5.62";
         public string UpdateStatusInline = string.Empty;
         public float Battery01 = 1f;
         private int _settingsTab; // 0 = GRAPHICS, 1 = CONTROLS & AUDIO
@@ -194,8 +188,6 @@ namespace Backrooms.Runtime.Level0
             FpsLimit = PlayerPrefs.GetInt(PrefsFpsCapKey, 60) == 30 ? 30 : 60;
             InvertY = PlayerPrefs.GetInt(PrefsInvertYKey, 0) == 1;
             HudLarge = PlayerPrefs.GetInt(PrefsHudLargeKey, 0) == 1;
-            LiveRealLights = Mathf.Clamp(PlayerPrefs.GetInt(PrefsRealLightsKey, 32), 8, 192);
-            LivePanelShadows = Mathf.Clamp(PlayerPrefs.GetInt(PrefsPanelShadowsKey, 2), 0, 12);
             BestEndlessSeconds = PlayerPrefs.GetFloat(PrefsBestEndlessKey, 0f);
             BestBlackoutSeconds = PlayerPrefs.GetFloat(PrefsBestBlackoutKey, 0f);
             BestDepth = Mathf.Max(1, PlayerPrefs.GetInt(PrefsBestDepthKey, 1));
@@ -758,12 +750,6 @@ namespace Backrooms.Runtime.Level0
                 {
                     InvertY = !InvertY; PlayerPrefs.SetInt(PrefsInvertYKey, InvertY ? 1 : 0); OnInvertYChanged?.Invoke(InvertY);
                 });
-                float newLightsT = DrawSliderRow(new Rect(leftX, y + rowH * 2f, colW, rowH), "REAL LIGHTS:", $"{LiveRealLights}", Mathf.InverseLerp(8f, 192f, LiveRealLights));
-                int nextLights = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(8f, 192f, newLightsT) / 4f) * 4, 8, 192);
-                if (nextLights != LiveRealLights) { LiveRealLights = nextLights; PlayerPrefs.SetInt(PrefsRealLightsKey, nextLights); OnRealLightsChanged?.Invoke(nextLights); }
-                float newShdT = DrawSliderRow(new Rect(leftX, y + rowH * 3f, colW, rowH), "PANEL SHDW:", $"{LivePanelShadows}", Mathf.InverseLerp(0f, 12f, LivePanelShadows));
-                int nextShd = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(0f, 12f, newShdT)), 0, 12);
-                if (nextShd != LivePanelShadows) { LivePanelShadows = nextShd; PlayerPrefs.SetInt(PrefsPanelShadowsKey, nextShd); OnPanelShadowsChanged?.Invoke(nextShd); }
                 float newSens = DrawSliderRow(new Rect(rightX, y, colW, rowH), "SENSITIVITY:", $"{SensitivityScale:F1}x", Mathf.InverseLerp(0.5f, 2.0f, SensitivityScale));
                 float sVal = Mathf.Round(Mathf.Lerp(0.5f, 2.0f, newSens) * 10f) / 10f;
                 if (Mathf.Abs(sVal - SensitivityScale) > 0.04f) { SensitivityScale = sVal; PlayerPrefs.SetFloat(PrefsSensitivityKey, sVal); OnSensitivityChanged?.Invoke(sVal); }
@@ -771,7 +757,7 @@ namespace Backrooms.Runtime.Level0
                 if (Mathf.Abs(newMVol - MasterVolume) > 0.01f) { MasterVolume = newMVol; PlayerPrefs.SetFloat(PrefsMasterVolKey, newMVol); OnMasterVolumeChanged?.Invoke(newMVol); }
                 float newVVol = DrawSliderRow(new Rect(rightX, y + rowH * 2f, colW, rowH), "VOICE VOL:", $"{Mathf.RoundToInt(VoiceVolume * 100f)}%", VoiceVolume);
                 if (Mathf.Abs(newVVol - VoiceVolume) > 0.01f) { VoiceVolume = newVVol; PlayerPrefs.SetFloat(PrefsVoiceVolKey, newVVol); OnVoiceVolumeChanged?.Invoke(newVVol); }
-                DrawShadowedLabel(new Rect(leftX, y + rowH * 4f, innerW, rowH), "LEFT SIDE: MOVE  ·  RIGHT SIDE: LOOK  ·  ANDROID BACK: PAUSE", _subHeaderStyle, ColDimWhite);
+                DrawShadowedLabel(new Rect(leftX, y + rowH * 3f, innerW, rowH), "LEFT SIDE: MOVE  ·  RIGHT SIDE: LOOK  ·  ANDROID BACK: PAUSE", _subHeaderStyle, ColDimWhite);
             }
 
             // Footer: installed version + inline status + CHECK UPDATE amber-outline button
@@ -823,11 +809,7 @@ namespace Backrooms.Runtime.Level0
         private void ApplyQuality(int idx)
         {
             QualityPresetIndex = idx;
-            LiveRealLights = idx == 0 ? 32 : (idx == 1 ? 96 : 192);
-            LivePanelShadows = idx == 0 ? 2 : (idx == 1 ? 6 : 12);
             PlayerPrefs.SetInt(PrefsQualityKey, idx);
-            PlayerPrefs.SetInt(PrefsRealLightsKey, LiveRealLights);
-            PlayerPrefs.SetInt(PrefsPanelShadowsKey, LivePanelShadows);
             OnQualityChanged?.Invoke(idx);
         }
 

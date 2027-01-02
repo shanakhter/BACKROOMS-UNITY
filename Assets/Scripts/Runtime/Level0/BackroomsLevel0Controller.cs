@@ -176,7 +176,7 @@ namespace Backrooms.Runtime.Level0
                 }
             }
 
-            Debug.Log($"[EasyBackrooms] Runtime boot complete | Seed={_baseSeed} | Engine=EasyBackrooms_Fixed3x3_ForwardPlus | Fog={RenderSettings.fog}");
+            Debug.Log($"[T-109] Runtime boot complete | Seed={_baseSeed} | ContinuousLightmap=256x256 | Ambient={RenderSettings.ambientIntensity:F2} | Fog={RenderSettings.fog}");
 
             _ui = new UnlistedCamcorderUI();
             _ui.Initialize();
@@ -432,15 +432,6 @@ namespace Backrooms.Runtime.Level0
             {
                 _vhs?.SetReduceFlicker(enabled);
                 _torchFlicker?.SetReduceFlicker(enabled);
-                worldGenerator?.SetReduceFlicker(enabled);
-            };
-            _ui.OnRealLightsChanged += count =>
-            {
-                worldGenerator?.ApplyLiveLightingBudget(count, _ui.LivePanelShadows, _ui.QualityPresetIndex == 0 ? 24f : (_ui.QualityPresetIndex == 1 ? 28f : 32f));
-            };
-            _ui.OnPanelShadowsChanged += count =>
-            {
-                worldGenerator?.ApplyLiveLightingBudget(_ui.LiveRealLights, count, _ui.QualityPresetIndex == 0 ? 24f : (_ui.QualityPresetIndex == 1 ? 28f : 32f));
             };
             _ui.OnCameraShakeChanged += enabled => _cameraShakeEnabled = enabled;
             _ui.OnFovChanged += fov =>
@@ -1081,15 +1072,6 @@ namespace Backrooms.Runtime.Level0
             }
 
             _vhs?.SetQualityTier(idx);
-            int defLights = idx == 0 ? 32 : (idx == 1 ? 96 : 192);
-            int defShd = idx == 0 ? 2 : (idx == 1 ? 6 : 12);
-            float defDist = idx == 0 ? 24f : (idx == 1 ? 28f : 32f);
-            if (_ui != null)
-            {
-                defLights = _ui.LiveRealLights;
-                defShd = _ui.LivePanelShadows;
-            }
-            worldGenerator?.ApplyLiveLightingBudget(defLights, defShd, defDist);
             UpdateVolumeNow();
         }
 

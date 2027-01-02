@@ -3,7 +3,6 @@
   "rootNamespace": "Backrooms.Runtime",
   "references": [
     "Backrooms.Core",
-    "EasyBackrooms.Runtime",
     "Unity.RenderPipelines.Core.Runtime",
     "Unity.RenderPipelines.Universal.Runtime",
     "SteamAudioUnity"
