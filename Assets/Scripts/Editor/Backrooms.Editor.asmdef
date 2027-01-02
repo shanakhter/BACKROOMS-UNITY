@@ -5,6 +5,8 @@
     "Backrooms.Core",
     "Backrooms.Runtime",
     "Backrooms.Unlisted.Multiplayer",
+    "EasyBackrooms.Runtime",
+    "EasyBackrooms.Editor",
     "Unity.Netcode.Runtime",
     "Unity.RenderPipelines.Core.Runtime",
     "Unity.RenderPipelines.Universal.Runtime",
